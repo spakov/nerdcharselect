@@ -4,7 +4,7 @@
   <metadata_license>FSFAP</metadata_license>
   <project_license>GPL-2.0-or-later</project_license>
   <developer id="com.spakov">
-    <name translate="no">spakov</name>
+    <name translate="no">Link</name>
   </developer>
   <name>NerdCharSelect</name>
   <summary>Character selector with Nerd Fonts icon names</summary>

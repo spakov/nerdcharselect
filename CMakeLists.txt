@@ -14,7 +14,6 @@ include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 include(ECMSetupVersion)
 include(KDEClangFormat)
-include(KDEGitCommitHooks)
 include(ECMDeprecationSettings)
 
 find_package (Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS
@@ -44,13 +43,13 @@ add_executable(nerdcharselect)
 
 ecm_add_app_icon(nerdcharselect
     ICONS
-        pics/16-apps-kcharselect.png
-        pics/32-apps-kcharselect.png
-        pics/64-apps-kcharselect.png
-        pics/128-apps-kcharselect.png
-        pics/256-apps-kcharselect.png
-        pics/512-apps-kcharselect.png
-        pics/1024-apps-kcharselect.png
+        pics/16-apps-nerdcharselect.png
+        pics/32-apps-nerdcharselect.png
+        pics/64-apps-nerdcharselect.png
+        pics/128-apps-nerdcharselect.png
+        pics/256-apps-nerdcharselect.png
+        pics/512-apps-nerdcharselect.png
+        pics/1024-apps-nerdcharselect.png
 )
 
 target_sources(nerdcharselect PRIVATE
@@ -78,11 +77,7 @@ install(TARGETS nerdcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES com.spakov.NerdCharSelect.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES com.spakov.NerdCharSelect.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
 
-
-
 feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
 
 file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.cc *.h)
 kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
-
-kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)

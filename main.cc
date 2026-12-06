@@ -39,6 +39,8 @@ int main(int argc, char **argv)
     aboutData.setOrganizationDomain("spakov.com");
     aboutData.setDesktopFileName(u"com.spakov.NerdCharSelect"_s);
 
+    aboutData.addAuthor(i18n("Link"), i18n("NerdCharSelect fork maintainer"));
+
     // Original KCharSelect authors and contributors
     aboutData.addAuthor(i18n("Christoph Feck"), i18n("KF5 port and current maintainer"), u"cfeck@kde.org"_s);
     aboutData.addAuthor(i18n("Daniel Laidig"), i18n("Author and previous maintainer"), u"d.laidig@gmx.de"_s);
