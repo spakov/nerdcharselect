@@ -38,6 +38,8 @@ public:
     QString name(uint c);
 
     int blockIndex(uint c);
+    // NerdCharSelect: block to show c in, preferring its Nerd Fonts icon set
+    int preferredBlockIndex(uint c);
     int sectionIndex(int block);
 
     QString blockName(int index);
@@ -72,6 +74,11 @@ private:
     QStringList splitString(const QString &s);
     void appendToIndex(Index *index, quint16 unicode, const QString &s);
     Index createIndex(const QByteArray &dataFile);
+
+    // NerdCharSelect: the Nerd Fonts section and its blocks follow the Unicode ones
+    int unicodeBlockCount();
+    int unicodeSectionCount();
+    int nerdFontsSectionIndex(); // index in sectionList()
 
     quint16 mapCodePointToDataBase(uint code) const;
     uint mapDataBaseToCodePoint(quint16 code) const;

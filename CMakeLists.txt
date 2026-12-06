@@ -27,6 +27,8 @@ if(BUILD_TESTING)
     find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Test)
 endif()
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     Bookmarks
     CoreAddons
@@ -45,8 +47,25 @@ if(ECM_VERSION VERSION_GREATER_EQUAL "6.33.0")
 endif()
 ecm_set_disabled_deprecation_versions(QT 6.10.0 KF 6.18.0)
 
+# Nerd Fonts glyph names (see nerdfonts/README.md), compiled into the widget library
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
+    COMMAND Python3::Interpreter -I
+        ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/generate-nerdfonts-data.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/glyphnames.json
+        ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
+    DEPENDS
+        nerdfonts/generate-nerdfonts-data.py
+        nerdfonts/glyphnames.json
+    COMMENT "Generating Nerd Fonts glyph data"
+    VERBATIM
+)
+
 # Vendored KCharSelect widget (from KWidgetsAddons, see charselect/UPSTREAM.md)
 add_library(charselect STATIC
+    charselect/nerdfontsdata.cpp
+    charselect/nerdfontsdata_p.h
+    ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
     charselect/kcharselect.cpp
     charselect/kcharselect.h
     charselect/kcharselect_p.h
@@ -109,6 +128,10 @@ install(FILES com.spakov.NerdCharSelect.metainfo.xml DESTINATION ${KDE_INSTALL_M
 if(BUILD_TESTING)
     ecm_add_test(autotests/kcharselect_unittest.cpp
         TEST_NAME kcharselect_unittest
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+    ecm_add_test(autotests/nerdfontsdata_test.cpp
+        TEST_NAME nerdfontsdata_test
         LINK_LIBRARIES charselect Qt6::Test
     )
 endif()

@@ -9,8 +9,12 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
 
 ## Building
 
-Requires Qt 6 and KDE Frameworks 6 (Bookmarks, CoreAddons, Crash, I18n,
-WidgetsAddons, XmlGui, ConfigWidgets, IconThemes) and extra-cmake-modules.
+Requires Qt 6, KDE Frameworks 6 (Bookmarks, CoreAddons, Crash, I18n,
+WidgetsAddons, XmlGui, ConfigWidgets, IconThemes), extra-cmake-modules and
+Python 3 (to generate the Nerd Fonts data at build time).
+
+Glyphs are drawn with your installed fonts, so pick a Nerd Font (or the
+"Symbols Nerd Font") in the font selector to see the icons.
 
 ```sh
 cmake -B build -G Ninja
@@ -36,5 +40,7 @@ The `upstream` remote tracks https://invent.kde.org/utilities/kcharselect.
 - `charselect/`: the KCharSelect widget, vendored from KDE Frameworks
   KWidgetsAddons under LGPL-2.0-or-later, plus Unicode data under the Unicode
   License v3. See `charselect/UPSTREAM.md`.
+- `nerdfonts/glyphnames.json`: Nerd Fonts glyph names under the MIT License,
+  Copyright (c) 2014 Ryan L McIntyre. See `nerdfonts/README.md`.
 - Original KCharSelect authors and contributors are credited in the About dialog
   and in the git history.

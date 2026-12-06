@@ -6,6 +6,7 @@
 */
 
 #include "kcharselectdata_p.h"
+#include "nerdfontsdata_p.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -211,6 +212,10 @@ QList<uint> KCharSelectData::blockContents(int block)
         return QList<uint>();
     }
 
+    if (block >= unicodeBlockCount()) {
+        return NerdFontsData::setContents(block - unicodeBlockCount());
+    }
+
     const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
     const quint32 offsetBegin = qFromLittleEndian<quint32>(data + 20);
     const quint32 offsetEnd = qFromLittleEndian<quint32>(data + 24);
@@ -237,10 +242,19 @@ QList<uint> KCharSelectData::blockContents(int block)
 
 QList<int> KCharSelectData::sectionContents(int section)
 {
-    section -= 1;
     if (!openDataFile()) {
         return QList<int>();
     }
+
+    if (section == nerdFontsSectionIndex()) {
+        QList<int> blocks;
+        for (int set = 0; set < NerdFontsData::setCount(); ++set) {
+            blocks.append(unicodeBlockCount() + set);
+        }
+        return blocks;
+    }
+
+    section -= 1;
 
     const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
     const quint32 offsetBegin = qFromLittleEndian<quint32>(data + 28);
@@ -282,12 +296,20 @@ QStringList KCharSelectData::sectionList()
         list.append(QCoreApplication::translate("KCharSelectData", data + i, "KCharSelect section name"));
         i += qstrlen(data + i) + 1;
     }
+    list.append(QCoreApplication::translate("KCharSelectData", "Nerd Fonts", "KCharSelect section name"));
 
     return list;
 }
 
 QString KCharSelectData::block(uint c)
 {
+    // NerdCharSelect: planes 15 and 16 are not in the database; blockIndex() would say "Basic Latin"
+    if (c >= 0xF0000 && c <= 0xFFFFF) {
+        return QCoreApplication::translate("KCharSelectData", "Supplementary Private Use Area-A", "KCharselect unicode block name");
+    }
+    if (c >= 0x100000 && c <= 0x10FFFF) {
+        return QCoreApplication::translate("KCharSelectData", "Supplementary Private Use Area-B", "KCharselect unicode block name");
+    }
     return blockName(blockIndex(c));
 }
 
@@ -330,6 +352,11 @@ QString KCharSelectData::name(uint c)
     } else if (c >= 0xDC00 && c <= 0xDFFF) {
         return QCoreApplication::translate("KCharSelectData", "<Low Surrogate>");
     } else if ((c >= 0xE000 && c <= 0xF8FF) || c >= 0xF0000) {
+        // NerdCharSelect: name Nerd Fonts glyphs after their icon set's class name
+        const QList<NerdFontsData::Glyph> glyphs = NerdFontsData::glyphs(c);
+        if (!glyphs.isEmpty()) {
+            return glyphs.first().className;
+        }
         return QCoreApplication::translate("KCharSelectData", "<Private Use>");
     } else if ((c >= 0xF900 && c <= 0xFAFF) || (c >= 0x2F800 && c <= 0x2FFFF)) {
         return QLatin1String("CJK COMPATIBILITY IDEOGRAPH-") + formatCode(c, 4, QString());
@@ -369,10 +396,59 @@ QString KCharSelectData::name(uint c)
     }
 }
 
+int KCharSelectData::unicodeBlockCount()
+{
+    if (!openDataFile()) {
+        return 0;
+    }
+    const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
+    const quint32 offsetBegin = qFromLittleEndian<quint32>(data + 20);
+    const quint32 offsetEnd = qFromLittleEndian<quint32>(data + 24);
+    return (offsetEnd - offsetBegin) / 4;
+}
+
+int KCharSelectData::unicodeSectionCount()
+{
+    if (!openDataFile()) {
+        return 0;
+    }
+    const uchar *udata = reinterpret_cast<const uchar *>(dataFile.constData());
+    const quint32 stringBegin = qFromLittleEndian<quint32>(udata + 24);
+    const quint32 stringEnd = qFromLittleEndian<quint32>(udata + 28);
+    const char *data = dataFile.constData();
+    int count = 0;
+    for (quint32 i = stringBegin; i < stringEnd; i += qstrlen(data + i) + 1) {
+        ++count;
+    }
+    return count;
+}
+
+int KCharSelectData::nerdFontsSectionIndex()
+{
+    // sectionList() is "All", the Unicode sections, then "Nerd Fonts"
+    return unicodeSectionCount() + 1;
+}
+
+int KCharSelectData::preferredBlockIndex(uint c)
+{
+    const int set = NerdFontsData::primarySet(c);
+    if (set >= 0) {
+        return unicodeBlockCount() + set;
+    }
+    return blockIndex(c);
+}
+
 int KCharSelectData::blockIndex(uint c)
 {
     if (!openDataFile()) {
         return 0;
+    }
+
+    // NerdCharSelect: U+E000..U+EFFF is left out of the database, which made these
+    // code points report block 0 (Basic Latin). They belong to the Private Use Area,
+    // like U+F8FF.
+    if (c >= 0xE000 && c <= 0xEFFF) {
+        c = 0xF8FF;
     }
 
     const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
@@ -400,6 +476,10 @@ int KCharSelectData::sectionIndex(int block)
         return 0;
     }
 
+    if (block >= unicodeBlockCount()) {
+        return nerdFontsSectionIndex();
+    }
+
     const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
     const quint32 offsetBegin = qFromLittleEndian<quint32>(data + 28);
     const quint32 offsetEnd = qFromLittleEndian<quint32>(data + 32);
@@ -419,6 +499,10 @@ QString KCharSelectData::blockName(int index)
 {
     if (!openDataFile()) {
         return QString();
+    }
+
+    if (index >= unicodeBlockCount()) {
+        return NerdFontsData::setName(index - unicodeBlockCount());
     }
 
     const uchar *udata = reinterpret_cast<const uchar *>(dataFile.constData());
@@ -444,6 +528,9 @@ QString KCharSelectData::sectionName(int index)
     }
     if (!openDataFile()) {
         return QString();
+    }
+    if (index == nerdFontsSectionIndex()) {
+        return QCoreApplication::translate("KCharSelectData", "Nerd Fonts", "KCharSelect section name");
     }
 
     index -= 1;
@@ -914,6 +1001,7 @@ QList<uint> KCharSelectData::find(const QString &needle)
     bool firstSubString = true;
     for (const QString &s : std::as_const(searchStrings)) {
         QSet<uint> partResult = getMatchingChars(s.toLower());
+        partResult.unite(NerdFontsData::findPrefix(s)); // NerdCharSelect
         if (firstSubString) {
             result = partResult;
             firstSubString = false;

@@ -8,6 +8,7 @@
 
 #include "kcharselect.h"
 #include "kcharselect_p.h"
+#include "nerdfontsdata_p.h"
 
 #include "loggingcategory.h"
 
@@ -663,7 +664,7 @@ void KCharSelect::setCurrentCodePoint(uint c)
     }
     bool oldHistoryEnabled = d->historyEnabled;
     d->historyEnabled = false;
-    int block = s_data()->blockIndex(c);
+    int block = s_data()->preferredBlockIndex(c); // NerdCharSelect: open Nerd Fonts glyphs in their icon set
     int section = s_data()->sectionIndex(block);
     d->sectionCombo->setCurrentIndex(section);
     int index = d->blockCombo->findData(block);
@@ -784,7 +785,8 @@ void KCharSelectPrivate::updateCurrentChar(uint c)
         // we are in search mode or all characters are shown. make the two comboboxes show the section & block for this character (only the blockCombo for the
         // all characters mode).
         //(when we are not in search mode nor in the all characters mode the current character always belongs to the current section & block.)
-        int block = s_data()->blockIndex(c);
+        // NerdCharSelect: in search mode, show Nerd Fonts glyphs in their icon set
+        int block = searchMode ? s_data()->preferredBlockIndex(c) : s_data()->blockIndex(c);
         if (searchMode) {
             int section = s_data()->sectionIndex(block);
             sectionCombo->setCurrentIndex(section);
@@ -811,6 +813,17 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
     if (!name.isEmpty()) {
         // is name ever empty? </p> should always be there...
         html += tr("Name: ") + name.toHtmlEscaped() + QLatin1String("</p>");
+    }
+
+    // NerdCharSelect: Nerd Fonts class names and icon sets
+    const QList<NerdFontsData::Glyph> nerdGlyphs = NerdFontsData::glyphs(c);
+    if (!nerdGlyphs.isEmpty()) {
+        html += QLatin1String("<p style=\"margin-bottom: 0px;\"><b>") + tr("Nerd Fonts") + QLatin1String("</b></p><ul style=\"margin-top: 0px;\">");
+        for (const NerdFontsData::Glyph &glyph : nerdGlyphs) {
+            html += QLatin1String("<li><code>") + glyph.className.toHtmlEscaped() + QLatin1String("</code> (")
+                + NerdFontsData::setName(glyph.set).toHtmlEscaped() + QLatin1String(")</li>");
+        }
+        html += QLatin1String("</ul>");
     }
     const QStringList aliases = s_data()->aliases(c);
     const QStringList notes = s_data()->notes(c);
