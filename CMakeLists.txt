@@ -1,12 +1,6 @@
 cmake_minimum_required (VERSION 3.16 FATAL_ERROR)
 
-# KDE Application Version, managed by release script
-set(RELEASE_SERVICE_VERSION_MAJOR "27")
-set(RELEASE_SERVICE_VERSION_MINOR "03")
-set(RELEASE_SERVICE_VERSION_MICRO "70")
-set(RELEASE_SERVICE_VERSION "${RELEASE_SERVICE_VERSION_MAJOR}.${RELEASE_SERVICE_VERSION_MINOR}.${RELEASE_SERVICE_VERSION_MICRO}")
-
-project(kcharselect VERSION ${RELEASE_SERVICE_VERSION})
+project(nerdcharselect VERSION 0.1.0)
 
 set (QT_MIN_VERSION "6.7.0")
 set (KF_MIN_VERSION "6.6.0")
@@ -39,22 +33,16 @@ find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     IconThemes
 )
 
-find_package(KF6DocTools ${KF_MIN_VERSION})
-set_package_properties(KF6DocTools PROPERTIES DESCRIPTION
-    "Tools to generate documentation"
-    TYPE OPTIONAL
-)
-
-ecm_setup_version(${RELEASE_SERVICE_VERSION} VARIABLE_PREFIX KCHARSELECT VERSION_HEADER kcharselect_version.h)
+ecm_setup_version(${PROJECT_VERSION} VARIABLE_PREFIX NERDCHARSELECT VERSION_HEADER nerdcharselect_version.h)
 
 if(ECM_VERSION VERSION_GREATER_EQUAL "6.33.0")
     add_definitions(-DQT_LEAN_HEADERS=2)
 endif()
 ecm_set_disabled_deprecation_versions(QT 6.10.0 KF 6.18.0)
 
-add_executable(kcharselect)
+add_executable(nerdcharselect)
 
-ecm_add_app_icon(kcharselect
+ecm_add_app_icon(nerdcharselect
     ICONS
         pics/16-apps-kcharselect.png
         pics/32-apps-kcharselect.png
@@ -65,15 +53,15 @@ ecm_add_app_icon(kcharselect
         pics/1024-apps-kcharselect.png
 )
 
-target_sources(kcharselect PRIVATE
+target_sources(nerdcharselect PRIVATE
     kcharselectdia.cc
     kcharselectdia.h
     main.cc
 
-    kcharselect.qrc
+    nerdcharselect.qrc
 )
 
-target_link_libraries(kcharselect
+target_link_libraries(nerdcharselect
     KF6::Bookmarks
     KF6::CoreAddons
     KF6::Crash
@@ -85,17 +73,11 @@ target_link_libraries(kcharselect
     KF6::BookmarksWidgets
 )
 
-install(TARGETS kcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(TARGETS nerdcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 
-install(FILES org.kde.kcharselect.desktop  DESTINATION ${KDE_INSTALL_APPDIR})
-install(FILES org.kde.kcharselect.appdata.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+install(FILES com.spakov.NerdCharSelect.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES com.spakov.NerdCharSelect.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
 
-if (KF6DocTools_FOUND)
-    add_subdirectory(doc)
-    kdoctools_install(po)
-endif()
-
-ki18n_install(po)
 
 
 feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NerdCharSelect
+GenericName=Character Selector
+Comment=Browse Unicode characters and Nerd Fonts icons
+Exec=nerdcharselect --qwindowtitle %c
+Icon=accessories-character-map
+StartupNotify=true
+Categories=Qt;KDE;Utility;
+Keywords=unicode;character;glyph;nerd;fonts;icons;pua;

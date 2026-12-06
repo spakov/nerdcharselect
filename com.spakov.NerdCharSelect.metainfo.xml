@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component type="desktop-application">
+  <id>com.spakov.NerdCharSelect</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <developer id="com.spakov">
+    <name translate="no">spakov</name>
+  </developer>
+  <name>NerdCharSelect</name>
+  <summary>Character selector with Nerd Fonts icon names</summary>
+  <description>
+    <p>
+      NerdCharSelect is a fork of KDE's KCharSelect that understands the Nerd Fonts
+      icon sets. Alongside normal Unicode browsing, it identifies glyphs in the
+      Private Use Area by their Nerd Fonts names and icon sets.
+    </p>
+    <p>
+      NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts project.
+    </p>
+  </description>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>nerdcharselect</binary>
+  </provides>
+  <launchable type="desktop-id">com.spakov.NerdCharSelect.desktop</launchable>
+  <releases>
+    <release version="0.1.0" date="2026-12-05"/>
+  </releases>
+</component>

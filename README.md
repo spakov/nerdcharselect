@@ -1,0 +1,36 @@
+# NerdCharSelect
+
+A KDE character selector that understands [Nerd Fonts](https://www.nerdfonts.com).
+It is a fork of KDE's [KCharSelect](https://invent.kde.org/utilities/kcharselect).
+Alongside normal Unicode browsing, it identifies Private Use Area glyphs by
+their Nerd Fonts names (e.g. `nf-md-github`) and icon sets.
+
+NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts project.
+
+## Building
+
+Requires Qt 6 and KDE Frameworks 6 (Bookmarks, CoreAddons, Crash, I18n,
+WidgetsAddons, XmlGui, ConfigWidgets, IconThemes) and extra-cmake-modules.
+
+```sh
+cmake -B build -G Ninja
+cmake --build build
+./build/bin/nerdcharselect
+```
+
+Flatpak:
+
+```sh
+flatpak-builder --user --install --force-clean build-flatpak .flatpak-manifest.json
+flatpak run com.spakov.NerdCharSelect
+```
+
+## Upstream
+
+The `upstream` remote tracks https://invent.kde.org/utilities/kcharselect.
+
+## License
+
+- Application code: GPL-2.0-or-later (inherited from KCharSelect), see `LICENSES/`.
+- Original KCharSelect authors and contributors are credited in the About dialog
+  and in the git history.

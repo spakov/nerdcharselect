@@ -179,9 +179,9 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     colorSelectionMenu->menu()->setTitle(i18n("&Window Color Scheme"));
     actionCollection()->addAction(u"colorscheme_menu"_s, colorSelectionMenu);
 
-    QString filename = QStandardPaths::locate(QStandardPaths::GenericDataLocation, u"kcharselect/bookmarks.xml"_s);
+    QString filename = QStandardPaths::locate(QStandardPaths::GenericDataLocation, u"nerdcharselect/bookmarks.xml"_s);
     if (filename.isEmpty()) {
-        filename = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/kcharselect"_s;
+        filename = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/nerdcharselect"_s;
         QDir().mkpath(filename);
         filename += u"/bookmarks.xml"_s;
     }

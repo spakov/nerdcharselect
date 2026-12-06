@@ -1,15 +1,10 @@
 {
-    "id": "org.kde.kcharselect",
-    "branch": "master",
+    "id": "com.spakov.NerdCharSelect",
     "runtime": "org.kde.Platform",
     "runtime-version": "6.11",
-    "rename-icon": "accessories-character-map",
     "sdk": "org.kde.Sdk",
-    "command": "kcharselect",
-    "tags": [
-        "nightly"
-    ],
-    "desktop-file-name-suffix": " (Nightly)",
+    "rename-icon": "accessories-character-map",
+    "command": "nerdcharselect",
     "finish-args": [
         "--device=dri",
         "--share=ipc",
@@ -21,7 +16,7 @@
     ],
     "modules": [
         {
-            "name": "kcharselect",
+            "name": "nerdcharselect",
             "buildsystem": "cmake-ninja",
             "post-install": [
                 "install -D /usr/share/icons/breeze/apps/48/accessories-character-map.svg /app/share/icons/hicolor/scalable/apps/accessories-character-map.svg"

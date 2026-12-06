@@ -15,7 +15,7 @@ using namespace Qt::Literals::StringLiterals;
 #include <KIconTheme>
 #include <KStyleManager>
 
-#include "kcharselect_version.h"
+#include "nerdcharselect_version.h"
 #include "kcharselectdia.h"
 
 int main(int argc, char **argv)
@@ -25,17 +25,21 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     KStyleManager::initStyle();
 
-    KLocalizedString::setApplicationDomain(QByteArrayLiteral("kcharselect"));
+    KLocalizedString::setApplicationDomain(QByteArrayLiteral("nerdcharselect"));
 
-    KAboutData aboutData(u"kcharselect"_s,
-                         i18n("KCharSelect"),
-                         QStringLiteral(KCHARSELECT_VERSION_STRING),
-                         i18n("KDE character selection utility"),
+    KAboutData aboutData(u"nerdcharselect"_s,
+                         i18n("NerdCharSelect"),
+                         QStringLiteral(NERDCHARSELECT_VERSION_STRING),
+                         i18n("Character selector with Nerd Fonts icon names"),
                          KAboutLicense::GPL,
                          QString(),
-                         i18n("A wrapper around the KCharSelect widget."),
-                         u"https://apps.kde.org/kcharselect"_s);
+                         i18n("A fork of KDE's KCharSelect with Nerd Fonts metadata.\n"
+                              "Not affiliated with or endorsed by KDE or the Nerd Fonts project."),
+                         QString());
+    aboutData.setOrganizationDomain("spakov.com");
+    aboutData.setDesktopFileName(u"com.spakov.NerdCharSelect"_s);
 
+    // Original KCharSelect authors and contributors
     aboutData.addAuthor(i18n("Christoph Feck"), i18n("KF5 port and current maintainer"), u"cfeck@kde.org"_s);
     aboutData.addAuthor(i18n("Daniel Laidig"), i18n("Author and previous maintainer"), u"d.laidig@gmx.de"_s);
     aboutData.addAuthor(i18n("Reginald Stadlbauer"), i18n("Author"), u"reggie@kde.org"_s);
