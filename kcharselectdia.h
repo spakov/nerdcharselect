@@ -11,8 +11,11 @@
 #include <QPushButton>
 
 #include <KBookmarkManager>
-#include <KCharSelect>
 #include <KXmlGuiWindow>
+
+#include "charselect/kcharselect.h"
+
+using NerdCharSelect::KCharSelect;
 
 /******************************************************************/
 /* class KCharSelectDia                                           */

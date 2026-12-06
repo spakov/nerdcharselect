@@ -27,6 +27,10 @@
 #include <QTimer>
 #include <QToolButton>
 
+// NerdCharSelect: namespaced to avoid clashing with the KF6::WidgetsAddons copy
+namespace NerdCharSelect
+{
+
 Q_GLOBAL_STATIC(KCharSelectData, s_data)
 
 class KCharSelectTablePrivate
@@ -106,7 +110,12 @@ public:
     void linkClicked(QUrl url);
 };
 
-Q_DECLARE_TYPEINFO(KCharSelectPrivate::HistoryItem, Q_RELOCATABLE_TYPE);
+} // namespace NerdCharSelect
+
+Q_DECLARE_TYPEINFO(NerdCharSelect::KCharSelectPrivate::HistoryItem, Q_RELOCATABLE_TYPE);
+
+namespace NerdCharSelect
+{
 
 /******************************************************************/
 /* Class: KCharSelectTable                                        */
@@ -649,7 +658,7 @@ void KCharSelect::setCurrentCodePoint(uint c)
         c = QChar::ReplacementCharacter;
     }
     if (c > QChar::LastValidCodePoint) {
-        qCWarning(KWidgetsAddonsLog, "Code point outside Unicode range");
+        qCWarning(NerdCharSelectWidgetLog, "Code point outside Unicode range");
         c = QChar::LastValidCodePoint;
     }
     bool oldHistoryEnabled = d->historyEnabled;
@@ -667,7 +676,7 @@ void KCharSelect::setCurrentCodePoint(uint c)
 
 void KCharSelectPrivate::historyAdd(uint c, bool fromSearch, const QString &searchString)
 {
-    // qCDebug(KWidgetsAddonsLog) << "about to add char" << c << "fromSearch" << fromSearch << "searchString" << searchString;
+    // qCDebug(NerdCharSelectWidgetLog) << "about to add char" << c << "fromSearch" << fromSearch << "searchString" << searchString;
 
     if (!historyEnabled) {
         return;
@@ -706,7 +715,7 @@ void KCharSelectPrivate::showFromHistory(int index)
     updateBackForwardButtons();
 
     const HistoryItem &item = history[index];
-    // qCDebug(KWidgetsAddonsLog) << "index" << index << "char" << item.c << "fromSearch" << item.fromSearch
+    // qCDebug(NerdCharSelectWidgetLog) << "index" << index << "char" << item.c << "fromSearch" << item.fromSearch
     //    << "searchString" << item.searchString;
 
     // avoid adding an item from history into history again
@@ -1155,6 +1164,8 @@ void KCharSelectItemModel::setColumnCount(int columns)
     m_columns = columns;
     Q_EMIT layoutChanged();
 }
+
+} // namespace NerdCharSelect
 
 #include "moc_kcharselect.cpp"
 #include "moc_kcharselect_p.cpp"

@@ -16,6 +16,7 @@ WidgetsAddons, XmlGui, ConfigWidgets, IconThemes) and extra-cmake-modules.
 cmake -B build -G Ninja
 cmake --build build
 ./build/bin/nerdcharselect
+ctest --test-dir build   # set QT_QPA_PLATFORM=offscreen when no display is available
 ```
 
 Flatpak:
@@ -32,5 +33,8 @@ The `upstream` remote tracks https://invent.kde.org/utilities/kcharselect.
 ## License
 
 - Application code: GPL-2.0-or-later (inherited from KCharSelect), see `LICENSES/`.
+- `charselect/`: the KCharSelect widget, vendored from KDE Frameworks
+  KWidgetsAddons under LGPL-2.0-or-later, plus Unicode data under the Unicode
+  License v3. See `charselect/UPSTREAM.md`.
 - Original KCharSelect authors and contributors are credited in the About dialog
   and in the git history.

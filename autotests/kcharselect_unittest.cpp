@@ -4,11 +4,13 @@
 
     SPDX-License-Identifier: LGPL-2.1-or-later
 */
-#include <kcharselect.h>
+#include "kcharselect.h"
 
 #include <QComboBox>
 #include <QLineEdit>
 #include <QTest>
+
+using NerdCharSelect::KCharSelect;
 
 class KCharSelectTest : public QObject
 {

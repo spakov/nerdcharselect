@@ -15,11 +15,17 @@ include(KDECompilerSettings NO_POLICY_SCOPE)
 include(ECMSetupVersion)
 include(KDEClangFormat)
 include(ECMDeprecationSettings)
+include(ECMQtDeclareLoggingCategory)
+include(ECMAddTests)
 
 find_package (Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS
     Core
     Widgets
 )
+
+if(BUILD_TESTING)
+    find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS Test)
+endif()
 
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     Bookmarks
@@ -38,6 +44,28 @@ if(ECM_VERSION VERSION_GREATER_EQUAL "6.33.0")
     add_definitions(-DQT_LEAN_HEADERS=2)
 endif()
 ecm_set_disabled_deprecation_versions(QT 6.10.0 KF 6.18.0)
+
+# Vendored KCharSelect widget (from KWidgetsAddons, see charselect/UPSTREAM.md)
+add_library(charselect STATIC
+    charselect/kcharselect.cpp
+    charselect/kcharselect.h
+    charselect/kcharselect_p.h
+    charselect/kcharselectdata.cpp
+    charselect/kcharselectdata_p.h
+)
+ecm_qt_declare_logging_category(charselect
+    HEADER loggingcategory.h
+    IDENTIFIER NerdCharSelectWidgetLog
+    CATEGORY_NAME nerdcharselect.widget
+    DEFAULT_SEVERITY Warning
+)
+qt_add_resources(charselect "charselect-data"
+    PREFIX "/nerdcharselect"
+    BASE charselect
+    FILES charselect/kcharselect-data
+)
+target_include_directories(charselect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/charselect)
+target_link_libraries(charselect PUBLIC Qt6::Widgets)
 
 add_executable(nerdcharselect)
 
@@ -61,6 +89,7 @@ target_sources(nerdcharselect PRIVATE
 )
 
 target_link_libraries(nerdcharselect
+    charselect
     KF6::Bookmarks
     KF6::CoreAddons
     KF6::Crash
@@ -77,7 +106,14 @@ install(TARGETS nerdcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES com.spakov.NerdCharSelect.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES com.spakov.NerdCharSelect.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
 
+if(BUILD_TESTING)
+    ecm_add_test(autotests/kcharselect_unittest.cpp
+        TEST_NAME kcharselect_unittest
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+endif()
+
 feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
 
-file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.cc *.h)
+file(GLOB ALL_CLANG_FORMAT_SOURCE_FILES *.cc *.h)
 kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})

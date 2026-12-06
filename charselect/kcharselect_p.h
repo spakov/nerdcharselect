@@ -16,6 +16,10 @@
 
 #include "kcharselectdata_p.h"
 
+// NerdCharSelect: namespaced to avoid clashing with the KF6::WidgetsAddons copy
+namespace NerdCharSelect
+{
+
 class KCharSelectTablePrivate;
 
 /*!
@@ -171,4 +175,5 @@ private:
 Q_SIGNALS:
     void showCharRequested(uint c);
 };
+} // namespace NerdCharSelect
 #endif // KCHARSELECT_P_H

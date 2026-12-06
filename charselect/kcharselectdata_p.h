@@ -15,6 +15,10 @@
 #include <QString>
 #include <QStringList>
 
+// NerdCharSelect: namespaced to avoid clashing with the KF6::WidgetsAddons copy
+namespace NerdCharSelect
+{
+
 // Internal class used by KCharSelect
 
 typedef QMap<QString, QList<quint16>> Index;
@@ -77,5 +81,7 @@ private:
     int remapType;
     friend class RunIndexCreation;
 };
+
+} // namespace NerdCharSelect
 
 #endif /* #ifndef KCHARSELECTDATA_H */

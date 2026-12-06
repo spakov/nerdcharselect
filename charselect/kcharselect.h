@@ -10,10 +10,13 @@
 
 #include <QString>
 #include <QWidget>
-#include <kwidgetsaddons_export.h>
 #include <memory>
 
 class QFont;
+
+// NerdCharSelect: namespaced to avoid clashing with the KF6::WidgetsAddons copy
+namespace NerdCharSelect
+{
 
 /*!
  * \class KCharSelect
@@ -55,7 +58,7 @@ class QFont;
  * strings and code points, or manually do the surrogate pair handling
  * using QChar::requiresSurrogates() and friends.
  */
-class KWIDGETSADDONS_EXPORT KCharSelect : public QWidget
+class KCharSelect : public QWidget
 {
     Q_OBJECT
 
@@ -281,12 +284,14 @@ Q_SIGNALS:
     void codePointSelected(uint codePoint);
 
 private:
-    KWIDGETSADDONS_NO_EXPORT void initWidget(const Controls, QObject *);
+    void initWidget(const Controls, QObject *);
 
 private:
     std::unique_ptr<class KCharSelectPrivate> const d;
 };
 
 Q_DECLARE_OPERATORS_FOR_FLAGS(KCharSelect::Controls)
+
+} // namespace NerdCharSelect
 
 #endif

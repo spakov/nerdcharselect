@@ -16,7 +16,6 @@
 #include <QThreadPool>
 #include <qendian.h>
 
-#include <../test-config.h>
 #include <QStandardPaths>
 #include <string.h>
 
@@ -30,6 +29,10 @@
 #define TCount 28
 #define NCount (VCount * TCount)
 #define SCount (LCount * NCount)
+
+// NerdCharSelect: namespaced to avoid clashing with the KF6::WidgetsAddons copy
+namespace NerdCharSelect
+{
 
 class RunIndexCreation : public QFutureInterface<Index>, public QRunnable
 {
@@ -85,7 +88,7 @@ bool KCharSelectData::openDataFile()
     if (!dataFile.isEmpty()) {
         return true;
     } else {
-        QFile file(QStringLiteral(":/kf6/kcharselect/kcharselect-data"));
+        QFile file(QStringLiteral(":/nerdcharselect/kcharselect-data"));
         file.open(QIODevice::ReadOnly);
         dataFile = file.readAll();
         file.close();
@@ -1078,3 +1081,5 @@ Index KCharSelectData::createIndex(const QByteArray &dataFile)
 
     return i;
 }
+
+} // namespace NerdCharSelect
