@@ -28,3 +28,5 @@ CMakeLists.txt.user*
 .cache
 .idea
 /cmake-build*
+/.flatpak-builder/
+/repo/

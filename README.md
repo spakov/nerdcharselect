@@ -33,12 +33,17 @@ cmake --build build
 ctest --test-dir build   # set QT_QPA_PLATFORM=offscreen when no display is available
 ```
 
-Flatpak:
+Flatpak (KDE runtime 6.11):
 
 ```sh
-flatpak-builder --user --install --force-clean build-flatpak .flatpak-manifest.json
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.flatpak.Builder org.kde.Sdk//6.11 org.kde.Platform//6.11
+flatpak run org.flatpak.Builder --user --install --force-clean build-flatpak .flatpak-manifest.json
 flatpak run com.spakov.NerdCharSelect
 ```
+
+The Flatpak sees the host's system and user fonts, so Nerd Fonts installed
+on the host are available inside it.
 
 ## Upstream
 

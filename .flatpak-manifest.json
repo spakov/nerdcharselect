@@ -18,13 +18,23 @@
         {
             "name": "nerdcharselect",
             "buildsystem": "cmake-ninja",
+            "config-opts": [
+                "-DBUILD_TESTING=OFF",
+                "-DCMAKE_BUILD_TYPE=Release"
+            ],
             "post-install": [
                 "install -D /usr/share/icons/breeze/apps/48/accessories-character-map.svg /app/share/icons/hicolor/scalable/apps/accessories-character-map.svg"
             ],
             "sources": [
                 {
                     "type": "dir",
-                    "path": "."
+                    "path": ".",
+                    "skip": [
+                        "build",
+                        "build-flatpak",
+                        ".flatpak-builder",
+                        "repo"
+                    ]
                 }
             ]
         }
