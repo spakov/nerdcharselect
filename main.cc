@@ -39,6 +39,8 @@ int main(int argc, char **argv)
                          QString());
     aboutData.setOrganizationDomain("spakov.com");
     aboutData.setDesktopFileName(u"com.spakov.NerdCharSelect"_s);
+    aboutData.setHomepage(u"https://github.com/spakov/nerdcharselect"_s);
+    aboutData.setBugAddress("https://github.com/spakov/nerdcharselect/issues");
 
     aboutData.addComponent(i18n("Nerd Fonts glyph names"),
                            i18n("Icon names and code points from the Nerd Fonts project"),

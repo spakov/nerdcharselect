@@ -18,6 +18,9 @@
       NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts project.
     </p>
   </description>
+  <url type="homepage">https://github.com/spakov/nerdcharselect</url>
+  <url type="bugtracker">https://github.com/spakov/nerdcharselect/issues</url>
+  <url type="vcs-browser">https://github.com/spakov/nerdcharselect</url>
   <content_rating type="oars-1.1"/>
   <provides>
     <binary>nerdcharselect</binary>

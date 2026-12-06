@@ -5,6 +5,8 @@ It is a fork of KDE's [KCharSelect](https://invent.kde.org/utilities/kcharselect
 Alongside normal Unicode browsing, it identifies Private Use Area glyphs by
 their Nerd Fonts names (e.g. `nf-md-github`) and icon sets.
 
+Source and issues: <https://github.com/spakov/nerdcharselect>
+
 NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts project.
 
 ## Features
