@@ -3,7 +3,6 @@
     "runtime": "org.kde.Platform",
     "runtime-version": "6.11",
     "sdk": "org.kde.Sdk",
-    "rename-icon": "accessories-character-map",
     "command": "nerdcharselect",
     "finish-args": [
         "--device=dri",
@@ -21,9 +20,6 @@
             "config-opts": [
                 "-DBUILD_TESTING=OFF",
                 "-DCMAKE_BUILD_TYPE=Release"
-            ],
-            "post-install": [
-                "install -D /usr/share/icons/breeze/apps/48/accessories-character-map.svg /app/share/icons/hicolor/scalable/apps/accessories-character-map.svg"
             ],
             "sources": [
                 {

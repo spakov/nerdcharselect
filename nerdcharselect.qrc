@@ -2,4 +2,7 @@
 <qresource prefix="/kxmlgui5/nerdcharselect">
 <file>nerdcharselectui.rc</file>
 </qresource>
+<qresource prefix="/icons">
+<file alias="nerdcharselect.svg">pics/nerdcharselect.svg</file>
+</qresource>
 </RCC>

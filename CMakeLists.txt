@@ -95,7 +95,9 @@ add_executable(nerdcharselect)
 ecm_add_app_icon(nerdcharselect
     ICONS
         pics/16-apps-nerdcharselect.png
+        pics/22-apps-nerdcharselect.png
         pics/32-apps-nerdcharselect.png
+        pics/48-apps-nerdcharselect.png
         pics/64-apps-nerdcharselect.png
         pics/128-apps-nerdcharselect.png
         pics/256-apps-nerdcharselect.png
@@ -128,6 +130,14 @@ install(TARGETS nerdcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 
 install(FILES com.spakov.NerdCharSelect.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES com.spakov.NerdCharSelect.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+
+# App icon (see pics/README.md)
+install(FILES pics/nerdcharselect.svg
+    DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps RENAME com.spakov.NerdCharSelect.svg)
+foreach(size 16 22)
+    install(FILES pics/${size}-apps-nerdcharselect.png
+        DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/${size}x${size}/apps RENAME com.spakov.NerdCharSelect.png)
+endforeach()
 
 if(BUILD_TESTING)
     ecm_add_test(autotests/kcharselect_unittest.cpp

@@ -70,7 +70,8 @@ int main(int argc, char **argv)
     aboutData.addCredit(i18n("Bryce Nesbitt"), i18n("RTL support"));
 
     KAboutData::setApplicationData(aboutData);
-    app.setWindowIcon(QIcon::fromTheme(u"accessories-character-map"_s));
+    // Installed icon, or the built-in copy when running from the build directory
+    app.setWindowIcon(QIcon::fromTheme(u"com.spakov.NerdCharSelect"_s, QIcon(u":/icons/nerdcharselect.svg"_s)));
     KCrash::initialize();
 
     QCommandLineParser parser;
