@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Link
+# SPDX-License-Identifier: CC0-1.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (Ubuntu 26.04)
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            appstream ca-certificates cmake extra-cmake-modules g++ gettext git ninja-build python3 \
+            qt6-base-dev qt6-svg-dev \
+            libkf6bookmarks-dev libkf6configwidgets-dev libkf6coreaddons-dev libkf6crash-dev \
+            libkf6i18n-dev libkf6iconthemes-dev libkf6widgetsaddons-dev libkf6xmlgui-dev
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+      - name: Build
+        run: cmake --build build
+      - name: Install
+        run: cmake --install build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  flatpak:
+    name: Flatpak
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: nerdcharselect.flatpak
+          manifest-path: .flatpak-manifest.json
+          cache-key: flatpak-builder-${{ github.sha }}
