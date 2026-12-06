@@ -22,6 +22,11 @@ struct GlyphEntry {
     quint16 set;
     quint32 nameOffset;
 };
+struct LegacyEntry {
+    char32_t oldCodePoint;
+    quint32 nameOffset;
+    char32_t replacement;
+};
 }
 
 } // namespace NerdCharSelect
@@ -49,6 +54,11 @@ std::pair<const GlyphEntry *, const GlyphEntry *> entriesFor(uint c)
     });
 }
 
+NerdFontsData::LegacyGlyph toLegacyGlyph(const LegacyEntry &entry)
+{
+    return {QLatin1String("nf-") + QLatin1String(kNames + entry.nameOffset), uint(entry.oldCodePoint), uint(entry.replacement)};
+}
+
 QStringList tokens(const QString &s)
 {
     static const QRegularExpression separators(QStringLiteral("[^\\w]|_"), QRegularExpression::UseUnicodePropertiesOption);
@@ -71,6 +81,17 @@ const QMap<QString, QSet<uint>> &searchIndex()
             words.append(setTokens.at(entry.set));
             for (const QString &word : std::as_const(words)) {
                 index[word].insert(entry.codePoint);
+            }
+        }
+        // Legacy names find their replacements; "mdi" finds all of them
+        for (const LegacyEntry &entry : kLegacy) {
+            if (entry.replacement == 0) {
+                continue;
+            }
+            QStringList words = tokens(QString::fromLatin1(kNames + entry.nameOffset));
+            words.append(QStringLiteral("nf"));
+            for (const QString &word : std::as_const(words)) {
+                index[word].insert(entry.replacement);
             }
         }
         return index;
@@ -138,6 +159,65 @@ int NerdFontsData::primarySet(uint c)
         }
     }
     return begin->set;
+}
+
+QString NerdFontsData::primaryClassName(uint c)
+{
+    const int set = primarySet(c);
+    const QList<Glyph> all = glyphs(c);
+    for (const Glyph &glyph : all) {
+        if (glyph.set == set) {
+            return glyph.className;
+        }
+    }
+    return QString();
+}
+
+QList<NerdFontsData::LegacyGlyph> NerdFontsData::legacyAt(uint c)
+{
+    QList<LegacyGlyph> result;
+    const auto range = std::equal_range(std::begin(kLegacy), std::end(kLegacy), c, [](const auto &a, const auto &b) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(a)>, LegacyEntry>) {
+            return a.oldCodePoint < b;
+        } else {
+            return a < b.oldCodePoint;
+        }
+    });
+    for (auto it = range.first; it != range.second; ++it) {
+        result.append(toLegacyGlyph(*it));
+    }
+    return result;
+}
+
+QList<NerdFontsData::LegacyGlyph> NerdFontsData::legacyReplacedBy(uint c)
+{
+    QList<LegacyGlyph> result;
+    if (c == 0) {
+        return result;
+    }
+    for (const LegacyEntry &entry : kLegacy) {
+        if (entry.replacement == c) {
+            result.append(toLegacyGlyph(entry));
+        }
+    }
+    return result;
+}
+
+QString NerdFontsData::preferredFontFamily(const QStringList &families)
+{
+    for (const QString &preferred : {QStringLiteral("Symbols Nerd Font Mono"), QStringLiteral("Symbols Nerd Font")}) {
+        if (families.contains(preferred)) {
+            return preferred;
+        }
+    }
+    for (const QString &needle : {QStringLiteral("Nerd Font Mono"), QStringLiteral("Nerd Font")}) {
+        for (const QString &family : families) {
+            if (family.contains(needle)) {
+                return family;
+            }
+        }
+    }
+    return QString();
 }
 
 QSet<uint> NerdFontsData::findPrefix(const QString &prefix)

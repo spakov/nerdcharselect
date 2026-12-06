@@ -809,6 +809,12 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
     QString html = QLatin1String("<p>") + tr("Character:") + QLatin1Char(' ') + s_data()->display(c, charTable->font()) + QLatin1Char(' ')
         + s_data()->formatCode(c) + QLatin1String("<br />");
 
+    // NerdCharSelect: say when the glyph comes from a fallback font
+    if (s_data()->isPrint(c) && !QRawFont::fromFont(charTable->font()).supportsCharacter(c)) {
+        html += QLatin1String("<i>") + tr("Not in the font “%1”; shown with a fallback font if one has it.").arg(charTable->font().family().toHtmlEscaped())
+            + QLatin1String("</i><br />");
+    }
+
     QString name = s_data()->name(c);
     if (!name.isEmpty()) {
         // is name ever empty? </p> should always be there...
@@ -822,6 +828,30 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         for (const NerdFontsData::Glyph &glyph : nerdGlyphs) {
             html += QLatin1String("<li><code>") + glyph.className.toHtmlEscaped() + QLatin1String("</code> (")
                 + NerdFontsData::setName(glyph.set).toHtmlEscaped() + QLatin1String(")</li>");
+        }
+        const QList<NerdFontsData::LegacyGlyph> replaced = NerdFontsData::legacyReplacedBy(c);
+        for (const NerdFontsData::LegacyGlyph &legacy : replaced) {
+            html += QLatin1String("<li>") + tr("Replaces <code>%1</code>, removed in Nerd Fonts 3.0 (was %2)").arg(legacy.className, s_data()->formatCode(legacy.oldCodePoint))
+                + QLatin1String("</li>");
+        }
+        html += QLatin1String("</ul>");
+    }
+
+    // NerdCharSelect: legacy Material Design names that used to live at this code point
+    const QList<NerdFontsData::LegacyGlyph> legacyGlyphs = NerdFontsData::legacyAt(c);
+    if (!legacyGlyphs.isEmpty()) {
+        html += QLatin1String("<p style=\"margin-bottom: 0px;\"><b>") + tr("Removed Nerd Fonts Glyph") + QLatin1String("</b></p><ul style=\"margin-top: 0px;\">");
+        for (const NerdFontsData::LegacyGlyph &legacy : legacyGlyphs) {
+            html += QLatin1String("<li><code>") + legacy.className + QLatin1String("</code>: ");
+            if (legacy.replacement != 0) {
+                const QString code = s_data()->formatCode(legacy.replacement, 4, QString());
+                html += tr("removed in Nerd Fonts 3.0, replaced by %1")
+                            .arg(QLatin1String("<a href=\"") + code + QLatin1String("\"><code>") + NerdFontsData::primaryClassName(legacy.replacement)
+                                 + QLatin1String("</code> U+") + code + QLatin1String("</a>"));
+            } else {
+                html += tr("removed in Nerd Fonts 3.0, with no direct replacement");
+            }
+            html += QLatin1String("</li>");
         }
         html += QLatin1String("</ul>");
     }
@@ -1122,6 +1152,10 @@ QVariant KCharSelectItemModel::data(const QModelIndex &index, int role) const
         QString result = s_data()->display(c, m_font) + QLatin1String("<br />") + s_data()->name(c).toHtmlEscaped() + QLatin1String("<br />")
             + tr("Unicode code point:") + QLatin1Char(' ') + s_data()->formatCode(c) + QLatin1String("<br />") + tr("In decimal", "Character")
             + QLatin1Char(' ') + QString::number(c);
+        // NerdCharSelect
+        if (s_data()->isPrint(c) && !fontHasGlyph(c)) {
+            result += QLatin1String("<br /><i>") + tr("Not in the selected font") + QLatin1String("</i>");
+        }
         return QVariant(result);
     } else if (role == Qt::TextAlignmentRole) {
         return QVariant(Qt::AlignHCenter | Qt::AlignVCenter);
@@ -1131,12 +1165,18 @@ QVariant KCharSelectItemModel::data(const QModelIndex &index, int role) const
         }
         return QVariant();
     } else if (role == Qt::BackgroundRole) {
-        QFontMetrics fm = QFontMetrics(m_font);
-        if (fm.inFontUcs4(c) && s_data()->isPrint(c)) {
+        // NerdCharSelect: shade glyphs the selected font lacks, even if a fallback font draws them
+        if (fontHasGlyph(c) && s_data()->isPrint(c)) {
             return QVariant(qApp->palette().color(QPalette::Base));
         } else {
             return QVariant(qApp->palette().color(QPalette::Button));
         }
+    } else if (role == Qt::ForegroundRole) {
+        // NerdCharSelect: dim glyphs drawn with a fallback font
+        if (s_data()->isPrint(c) && !fontHasGlyph(c)) {
+            return QVariant(qApp->palette().color(QPalette::Disabled, QPalette::Text));
+        }
+        return QVariant();
     } else if (role == Qt::FontRole) {
         return QVariant(m_font);
     } else if (role == CharacterRole) {

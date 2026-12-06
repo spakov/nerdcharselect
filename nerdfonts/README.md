@@ -4,13 +4,18 @@
 project and is pinned to release tag **`v3.5.1`**:
 https://github.com/ryanoasis/nerd-fonts/blob/v3.5.1/glyphnames.json
 
-It is MIT licensed, Copyright (c) 2014 Ryan L McIntyre (see `LICENSES/MIT.txt`).
-It holds only glyph names and code points. NerdCharSelect bundles no fonts and no
+`i_material.sh`, from the same tag, lists the legacy Material Design names
+(`nf-mdi-*`) removed in Nerd Fonts 3.0. NerdCharSelect uses it to identify old
+glyphs and point to their `nf-md-*` replacements:
+https://github.com/ryanoasis/nerd-fonts/blob/v3.5.1/bin/scripts/lib/i_material.sh
+
+Both files are MIT licensed, Copyright (c) 2014 Ryan L McIntyre (see `LICENSES/MIT.txt`).
+They hold only glyph names and code points. NerdCharSelect bundles no fonts and no
 icon artwork: glyphs are drawn with fonts installed on your system.
 
-At build time, `generate-nerdfonts-data.py` turns the JSON into a C++ include
+At build time, `generate-nerdfonts-data.py` turns them into a C++ include
 (`nerdfontsdata_generated.inc` in the build directory). `charselect/nerdfontsdata.cpp`
-compiles that in. The JSON is committed rather than downloaded so builds work
+compiles that in. The files are committed rather than downloaded so builds work
 offline, including Flatpak builds.
 
 ## Updating

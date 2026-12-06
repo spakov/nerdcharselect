@@ -53,10 +53,12 @@ add_custom_command(
     COMMAND Python3::Interpreter -I
         ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/generate-nerdfonts-data.py
         ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/glyphnames.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/i_material.sh
         ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
     DEPENDS
         nerdfonts/generate-nerdfonts-data.py
         nerdfonts/glyphnames.json
+        nerdfonts/i_material.sh
     COMMENT "Generating Nerd Fonts glyph data"
     VERBATIM
 )
@@ -65,6 +67,8 @@ add_custom_command(
 add_library(charselect STATIC
     charselect/nerdfontsdata.cpp
     charselect/nerdfontsdata_p.h
+    charselect/charescapes.cpp
+    charselect/charescapes.h
     ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
     charselect/kcharselect.cpp
     charselect/kcharselect.h
@@ -132,6 +136,10 @@ if(BUILD_TESTING)
     )
     ecm_add_test(autotests/nerdfontsdata_test.cpp
         TEST_NAME nerdfontsdata_test
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+    ecm_add_test(autotests/charescapes_test.cpp
+        TEST_NAME charescapes_test
         LINK_LIBRARIES charselect Qt6::Test
     )
 endif()

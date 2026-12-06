@@ -11,6 +11,7 @@
 #include <QAbstractTableModel>
 #include <QFont>
 #include <QMimeData>
+#include <QRawFont>
 #include <QTableView>
 #include <memory>
 
@@ -98,6 +99,7 @@ public:
         : QAbstractTableModel(parent)
         , m_chars(chars)
         , m_font(font)
+        , m_rawFont(QRawFont::fromFont(font))
     {
         if (!chars.isEmpty()) {
             m_columns = chars.count();
@@ -129,7 +131,15 @@ public:
     {
         beginResetModel();
         m_font = font;
+        m_rawFont = QRawFont::fromFont(font);
         endResetModel();
+    }
+
+    // NerdCharSelect: whether the selected font itself has a glyph for c.
+    // QFontMetrics::inFontUcs4() also counts fallback fonts.
+    bool fontHasGlyph(uint c) const
+    {
+        return m_rawFont.isValid() ? m_rawFont.supportsCharacter(c) : QFontMetrics(m_font).inFontUcs4(c);
     }
     Qt::ItemFlags flags(const QModelIndex &index) const override
     {
@@ -170,6 +180,7 @@ public:
 private:
     QList<uint> m_chars;
     QFont m_font;
+    QRawFont m_rawFont;
     int m_columns;
 
 Q_SIGNALS:

@@ -13,6 +13,7 @@
 #include <KBookmarkManager>
 #include <KXmlGuiWindow>
 
+#include "charselect/charescapes.h"
 #include "charselect/kcharselect.h"
 
 using NerdCharSelect::KCharSelect;
@@ -54,6 +55,8 @@ protected Q_SLOTS:
     void toClip();
     void toClipUTF8();
     void toClipHTML();
+    void copyNerdFontsName();
+    void copyEscaped(NerdCharSelect::CharEscapes::Format format);
     void fromClip();
     void fromClipUTF8();
     void flipText();
@@ -62,6 +65,9 @@ protected Q_SLOTS:
 
 private:
     QString stringToCopy();
+    void setClipboardText(const QString &text);
+
+    QAction *copyNerdFontsNameAction = nullptr;
 };
 
 #endif

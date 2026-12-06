@@ -76,6 +76,55 @@ private Q_SLOTS:
         QCOMPARE(NerdFontsData::primarySet(0xE62C), setIndex(QStringLiteral("Seti-UI")));
     }
 
+    void primaryClassName()
+    {
+        QCOMPARE(NerdFontsData::primaryClassName(0xF02A4), QStringLiteral("nf-md-github"));
+        QCOMPARE(NerdFontsData::primaryClassName(0xE62C), QStringLiteral("nf-seti-elm")); // not nf-custom-elm
+        QCOMPARE(NerdFontsData::primaryClassName(0x41), QString());
+    }
+
+    void legacy()
+    {
+        // U+F534 was nf-mdi-apple; it's now nf-md-apple at U+F0035
+        const auto apple = NerdFontsData::legacyAt(0xF534);
+        QCOMPARE(apple.size(), 1);
+        QCOMPARE(apple[0].className, QStringLiteral("nf-mdi-apple"));
+        QCOMPARE(apple[0].oldCodePoint, 0xF534u);
+        QCOMPARE(apple[0].replacement, 0xF0035u);
+        QCOMPARE(NerdFontsData::legacyReplacedBy(0xF0035).size(), 1);
+        QCOMPARE(NerdFontsData::legacyReplacedBy(0xF0035)[0].className, QStringLiteral("nf-mdi-apple"));
+
+        // No same-named replacement
+        const auto mobileme = NerdFontsData::legacyAt(0xF537);
+        QCOMPARE(mobileme.size(), 1);
+        QCOMPARE(mobileme[0].replacement, 0u);
+
+        // Old code points now used by other glyphs or by CJK compatibility ideographs
+        QCOMPARE(NerdFontsData::legacyAt(0xF500)[0].className, QStringLiteral("nf-mdi-vector_square"));
+        QVERIFY(NerdFontsData::contains(0xF500));
+        QCOMPARE(NerdFontsData::legacyAt(0xF900)[0].className, QStringLiteral("nf-mdi-pig"));
+
+        QVERIFY(NerdFontsData::legacyAt(0x41).isEmpty());
+        QVERIFY(NerdFontsData::legacyReplacedBy(0).isEmpty());
+
+        // Legacy names find their replacement
+        QVERIFY(NerdFontsData::findPrefix(QStringLiteral("mdi")).contains(0xF0035));
+    }
+
+    void preferredFontFamily()
+    {
+        using F = QStringList;
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{}), QString());
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Noto Sans"), QStringLiteral("Hack")}), QString());
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font"), QStringLiteral("Hack Nerd Font Mono")}),
+                 QStringLiteral("Hack Nerd Font Mono"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Propo")}), QStringLiteral("Hack Nerd Font Propo"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Mono"), QStringLiteral("Symbols Nerd Font")}),
+                 QStringLiteral("Symbols Nerd Font"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Symbols Nerd Font"), QStringLiteral("Symbols Nerd Font Mono")}),
+                 QStringLiteral("Symbols Nerd Font Mono"));
+    }
+
     void findPrefix()
     {
         const QSet<uint> github = NerdFontsData::findPrefix(QStringLiteral("GitHub"));
@@ -117,6 +166,10 @@ private Q_SLOTS:
         QCOMPARE(data.name(0xE000), QStringLiteral("nf-pom-clean_code"));
         QCOMPARE(data.name(0x23FB), QStringLiteral("POWER SYMBOL"));
         QCOMPARE(data.name(0xE100), QStringLiteral("<Private Use>")); // no Nerd Fonts glyph at U+E100
+        QCOMPARE(data.name(0xE62C), QStringLiteral("nf-seti-elm"));
+        QCOMPARE(data.name(0xF534), QStringLiteral("nf-mdi-apple (removed)"));
+        QCOMPARE(data.name(0xF500), NerdFontsData::primaryClassName(0xF500)); // current glyph wins over the legacy one
+        QCOMPARE(data.name(0xF900), QStringLiteral("CJK COMPATIBILITY IDEOGRAPH-F900"));
         QCOMPARE(data.block(0xF02A4), QStringLiteral("Supplementary Private Use Area-A"));
         QCOMPARE(data.block(0xEB99), QStringLiteral("Private Use Area"));
         QCOMPARE(data.block(0xF8FF), QStringLiteral("Private Use Area"));
@@ -128,6 +181,7 @@ private Q_SLOTS:
         QVERIFY(github.contains(0xF02A4));
         QVERIFY(github.contains(0xF09B));
         QVERIFY(data.find(QStringLiteral("clean code")).contains(0xE000));
+        QVERIFY(data.find(QStringLiteral("nf-mdi-apple")).contains(0xF0035));
         // Unicode search still works
         QVERIFY(data.find(QStringLiteral("latin capital letter a")).contains(0x41));
     }

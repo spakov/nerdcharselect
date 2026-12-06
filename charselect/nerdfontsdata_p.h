@@ -9,6 +9,7 @@
 #include <QList>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 namespace NerdCharSelect
 {
@@ -24,6 +25,13 @@ public:
         int set; // index for setName()
     };
 
+    // A legacy Material Design name (nf-mdi-*) removed in Nerd Fonts 3.0
+    struct LegacyGlyph {
+        QString className; // e.g. "nf-mdi-account"
+        uint oldCodePoint; // where the glyph used to be
+        uint replacement; // nf-md-* glyph with the same name, or 0 if there is none
+    };
+
     // Nerd Fonts release the data was generated from, e.g. "3.5.1"
     static QString version();
 
@@ -37,9 +45,21 @@ public:
     static QList<Glyph> glyphs(uint c);
     // Set used to show a code point in the UI, or -1 if it isn't a Nerd Fonts glyph
     static int primarySet(uint c);
+    // Class name in primarySet(), or an empty string
+    static QString primaryClassName(uint c);
+
+    // Legacy glyphs that used to be at code point c
+    static QList<LegacyGlyph> legacyAt(uint c);
+    // Legacy glyphs that c replaces
+    static QList<LegacyGlyph> legacyReplacedBy(uint c);
+
+    // Pick a Nerd Font from installed font families, preferring the icon-only
+    // "Symbols Nerd Font Mono", then any monospaced Nerd Font. Empty if none.
+    static QString preferredFontFamily(const QStringList &families);
 
     // Code points with a name token or set name token starting with prefix
-    // (case-insensitive), e.g. "git" matches nf-md-github and nf-dev-git
+    // (case-insensitive), e.g. "git" matches nf-md-github and nf-dev-git.
+    // Legacy nf-mdi-* names match their replacement glyphs.
     static QSet<uint> findPrefix(const QString &prefix);
 };
 

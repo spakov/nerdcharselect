@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Convert Nerd Fonts' glyphnames.json into a C++ include for NerdFontsData.
 
-Usage: generate-nerdfonts-data.py <glyphnames.json> <output.inc>
+Usage: generate-nerdfonts-data.py <glyphnames.json> <i_material.sh> <output.inc>
 
 The output defines, inside namespace NerdCharSelect::NerdFontsGenerated:
   kVersion  - Nerd Fonts release the data comes from
@@ -11,9 +11,14 @@ The output defines, inside namespace NerdCharSelect::NerdFontsGenerated:
   kNames    - NUL-separated glyph names without the "nf-" prefix
   kGlyphs   - {code point, set index, offset into kNames}, sorted by code
               point and then name; a code point can have several entries
+  kLegacy   - legacy Material Design names (nf-mdi-*) removed in Nerd Fonts 3.0:
+              {old code point, offset into kNames, replacement code point or 0},
+              sorted by old code point. The replacement is the nf-md-* glyph
+              with the same name, if there is one.
 """
 
 import json
+import re
 import sys
 
 # Display names for glyph name prefixes. Several prefixes can share a set,
@@ -44,8 +49,19 @@ def cpp_string(s):
     return '"' + s + '\\0"'
 
 
+def read_legacy(path):
+    """Parse i_material.sh lines like: i='<glyph>' i_mdi_name=$i"""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    entries = re.findall(r"^i='(.)' i_mdi_(\w+)=\$i$", text, re.M | re.ASCII)
+    expected = sum(1 for line in text.splitlines() if line.startswith("i='"))
+    if not entries or len(entries) != expected:
+        sys.exit(f"{path}: parsed {len(entries)} of {expected} glyph lines")
+    return [(ord(char), "mdi-" + name) for char, name in entries]
+
+
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) != 4:
         sys.exit(__doc__)
     with open(argv[1], encoding="utf-8") as f:
         data = json.load(f)
@@ -88,9 +104,17 @@ def main(argv):
 
     offsets = []
     offset = 0
+    current = {key: code for code, key, _ in glyphs}
+    legacy = sorted(read_legacy(argv[2]))
+    legacy_offsets = []
+
     out.append("static constexpr char kNames[] =")
     for _, key, _ in glyphs:
         offsets.append(offset)
+        offset += len(key) + 1
+        out.append("    " + cpp_string(key))
+    for _, key in legacy:
+        legacy_offsets.append(offset)
         offset += len(key) + 1
         out.append("    " + cpp_string(key))
     out.append("    ;")
@@ -99,10 +123,16 @@ def main(argv):
     for (code, _, set_name), name_offset in zip(glyphs, offsets):
         out.append(f"    {{0x{code:X}, {set_index[set_name]}, {name_offset}}},")
     out.append("};")
+    out.append("")
+    out.append("static constexpr LegacyEntry kLegacy[] = {")
+    for (code, key), name_offset in zip(legacy, legacy_offsets):
+        replacement = current.get("md-" + key[len("mdi-"):], 0)
+        out.append(f"    {{0x{code:X}, {name_offset}, 0x{replacement:X}}},")
+    out.append("};")
     out.append("} // namespace NerdCharSelect::NerdFontsGenerated")
     out.append("")
 
-    with open(argv[2], "w", encoding="utf-8") as f:
+    with open(argv[3], "w", encoding="utf-8") as f:
         f.write("\n".join(out))
 
 

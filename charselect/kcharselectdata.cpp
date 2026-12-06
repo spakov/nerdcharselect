@@ -353,9 +353,13 @@ QString KCharSelectData::name(uint c)
         return QCoreApplication::translate("KCharSelectData", "<Low Surrogate>");
     } else if ((c >= 0xE000 && c <= 0xF8FF) || c >= 0xF0000) {
         // NerdCharSelect: name Nerd Fonts glyphs after their icon set's class name
-        const QList<NerdFontsData::Glyph> glyphs = NerdFontsData::glyphs(c);
-        if (!glyphs.isEmpty()) {
-            return glyphs.first().className;
+        const QString className = NerdFontsData::primaryClassName(c);
+        if (!className.isEmpty()) {
+            return className;
+        }
+        const QList<NerdFontsData::LegacyGlyph> legacy = NerdFontsData::legacyAt(c);
+        if (!legacy.isEmpty()) {
+            return QCoreApplication::translate("KCharSelectData", "%1 (removed)", "legacy Nerd Fonts glyph name").arg(legacy.first().className);
         }
         return QCoreApplication::translate("KCharSelectData", "<Private Use>");
     } else if ((c >= 0xF900 && c <= 0xFAFF) || (c >= 0x2F800 && c <= 0x2FFFF)) {

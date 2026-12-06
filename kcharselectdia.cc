@@ -11,6 +11,9 @@ using namespace Qt::Literals::StringLiterals;
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QToolButton>
+#include <QUrl>
 #include <QDir>
 #include <QFontDatabase>
 #include <QGridLayout>
@@ -32,6 +35,9 @@ using namespace Qt::Literals::StringLiterals;
 #include <KActionMenu>
 #include <KColorSchemeManager>
 #include <KColorSchemeMenu>
+#include <KMessageWidget>
+
+#include "charselect/nerdfontsdata_p.h"
 
 class KCharSelectBookmarkOwner : public KBookmarkOwner
 {
@@ -93,7 +99,13 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     KSharedConfig::Ptr config = KSharedConfig::openConfig();
     KConfigGroup gr = config->group(u"General"_s);
 
-    vFont = gr.readEntry("selectedFont", QFontDatabase::systemFont(QFontDatabase::GeneralFont));
+    // NerdCharSelect: without a saved font, start with an installed Nerd Font
+    const QString nerdFontFamily = NerdCharSelect::NerdFontsData::preferredFontFamily(QFontDatabase::families());
+    QFont defaultFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    if (!nerdFontFamily.isEmpty()) {
+        defaultFont.setFamily(nerdFontFamily);
+    }
+    vFont = gr.readEntry("selectedFont", defaultFont);
     vChr = gr.readEntry("char", 33);
     _rtl = gr.readEntry("rtl", false);
 
@@ -112,7 +124,21 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     connect(charSelect, &KCharSelect::codePointSelected, this, qOverload<char32_t>(&KCharSelectDia::add));
 
     connect(charSelect, &KCharSelect::currentFontChanged, this, &KCharSelectDia::fontSelected);
-    grid->addWidget(charSelect, 0, 0, 1, 4);
+    grid->addWidget(charSelect, 1, 0, 1, 4);
+
+    // NerdCharSelect: Nerd Fonts glyphs need a Nerd Font to be visible
+    if (nerdFontFamily.isEmpty()) {
+        auto *noNerdFont = new KMessageWidget(mainWidget);
+        noNerdFont->setMessageType(KMessageWidget::Warning);
+        noNerdFont->setWordWrap(true);
+        noNerdFont->setText(i18n("No Nerd Font is installed, so Nerd Fonts icons can't be displayed. "
+                                 "Install one from <a href=\"https://www.nerdfonts.com/font-downloads\">nerdfonts.com</a>; "
+                                 "the icon-only \"Symbols Nerd Font\" is enough."));
+        connect(noNerdFont, &KMessageWidget::linkActivated, this, [](const QString &link) {
+            QDesktopServices::openUrl(QUrl(link));
+        });
+        grid->addWidget(noNerdFont, 0, 0, 1, 4);
+    }
 
     // Build line editor
     lined = new QLineEdit(mainWidget);
@@ -122,13 +148,13 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     lined->setFont(vFont);
 
     connect(lined, &QLineEdit::textChanged, this, &KCharSelectDia::lineEditChanged);
-    grid->addWidget(lined, 1, 0, 1, 3);
+    grid->addWidget(lined, 2, 0, 1, 3);
 
     bClip = new QPushButton(i18n("&To Clipboard"), mainWidget);
     bClip->setIcon(QIcon::fromTheme(u"edit-copy"_s));
     bClip->setFixedSize(bClip->sizeHint());
     connect(bClip, &QPushButton::clicked, this, &KCharSelectDia::toClip);
-    grid->addWidget(bClip, 1, 3);
+    grid->addWidget(bClip, 2, 3);
 
     // Build menu
     KStandardAction::quit(this, SLOT(close()), actionCollection());
@@ -145,6 +171,27 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     action = actionCollection()->addAction(u"copy_html"_s);
     action->setText(i18n("To Clipboard &HTML"));
     connect(action, &QAction::triggered, this, &KCharSelectDia::toClipHTML);
+
+    // NerdCharSelect: copy the Nerd Fonts class name of the current character
+    copyNerdFontsNameAction = actionCollection()->addAction(u"copy_nf_name"_s);
+    copyNerdFontsNameAction->setText(i18n("Copy &Nerd Fonts Name"));
+    connect(copyNerdFontsNameAction, &QAction::triggered, this, &KCharSelectDia::copyNerdFontsName);
+    actionCollection()->setDefaultShortcut(copyNerdFontsNameAction, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
+    copyNerdFontsNameAction->setEnabled(NerdCharSelect::NerdFontsData::contains(vChr));
+
+    // NerdCharSelect: copy as escape sequences (same text as "To Clipboard")
+    auto *copyAsMenu = new KActionMenu(i18n("Copy &As"), this);
+    copyAsMenu->setPopupMode(QToolButton::InstantPopup);
+    actionCollection()->addAction(u"copy_as"_s, copyAsMenu);
+    const auto escapeFormats = NerdCharSelect::CharEscapes::formats();
+    for (const auto format : escapeFormats) {
+        // '&' would be taken as a mnemonic marker
+        auto *formatAction = new QAction(NerdCharSelect::CharEscapes::label(format).replace(u'&', u"&&"_s), copyAsMenu);
+        connect(formatAction, &QAction::triggered, this, [this, format] {
+            copyEscaped(format);
+        });
+        copyAsMenu->addAction(formatAction);
+    }
 
     action = actionCollection()->addAction(u"from_clip"_s);
     action->setText(i18n("&From Clipboard"));
@@ -218,6 +265,9 @@ void KCharSelectDia::closeEvent(QCloseEvent *event)
 void KCharSelectDia::charChanged(char32_t _chr)
 {
     vChr = _chr;
+    if (copyNerdFontsNameAction) {
+        copyNerdFontsNameAction->setEnabled(NerdCharSelect::NerdFontsData::contains(_chr));
+    }
 }
 
 //==================================================================
@@ -266,10 +316,30 @@ QString KCharSelectDia::stringToCopy()
 //==================================================================
 void KCharSelectDia::toClip()
 {
-    QString str = stringToCopy();
+    setClipboardText(stringToCopy());
+}
+
+//==================================================================
+void KCharSelectDia::setClipboardText(const QString &text)
+{
     QClipboard *cb = QApplication::clipboard();
-    cb->setText(str, QClipboard::Clipboard);
-    cb->setText(str, QClipboard::Selection);
+    cb->setText(text, QClipboard::Clipboard);
+    cb->setText(text, QClipboard::Selection);
+}
+
+//==================================================================
+void KCharSelectDia::copyNerdFontsName()
+{
+    const QString name = NerdCharSelect::NerdFontsData::primaryClassName(vChr);
+    if (!name.isEmpty()) {
+        setClipboardText(name);
+    }
+}
+
+//==================================================================
+void KCharSelectDia::copyEscaped(NerdCharSelect::CharEscapes::Format format)
+{
+    setClipboardText(NerdCharSelect::CharEscapes::escape(stringToCopy(), format));
 }
 
 //==================================================================

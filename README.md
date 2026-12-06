@@ -7,14 +7,24 @@ their Nerd Fonts names (e.g. `nf-md-github`) and icon sets.
 
 NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts project.
 
+## Features
+
+- A "Nerd Fonts" section with one block per icon set, next to normal Unicode browsing
+- Search by Nerd Fonts class name or set name (`github`, `nf-md-github`, `pomicons`)
+- Info panel with every class name for a glyph, and identification of legacy
+  `nf-mdi-*` glyphs removed in Nerd Fonts 3.0, with links to their replacements
+- Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape
+  sequences (Python/C/Bash, JSON/JavaScript, Rust/Swift/Lua, UTF-8 bytes, CSS)
+
 ## Building
 
 Requires Qt 6, KDE Frameworks 6 (Bookmarks, CoreAddons, Crash, I18n,
 WidgetsAddons, XmlGui, ConfigWidgets, IconThemes), extra-cmake-modules and
 Python 3 (to generate the Nerd Fonts data at build time).
 
-Glyphs are drawn with your installed fonts, so pick a Nerd Font (or the
-"Symbols Nerd Font") in the font selector to see the icons.
+Glyphs are drawn with your installed fonts. On first start NerdCharSelect
+picks an installed Nerd Font (preferring the icon-only "Symbols Nerd Font
+Mono") and warns if there is none. Glyphs the selected font lacks are dimmed.
 
 ```sh
 cmake -B build -G Ninja

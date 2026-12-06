@@ -17,6 +17,7 @@ using namespace Qt::Literals::StringLiterals;
 
 #include "nerdcharselect_version.h"
 #include "kcharselectdia.h"
+#include "charselect/nerdfontsdata_p.h"
 
 int main(int argc, char **argv)
 {
@@ -38,6 +39,17 @@ int main(int argc, char **argv)
                          QString());
     aboutData.setOrganizationDomain("spakov.com");
     aboutData.setDesktopFileName(u"com.spakov.NerdCharSelect"_s);
+
+    aboutData.addComponent(i18n("Nerd Fonts glyph names"),
+                           i18n("Icon names and code points from the Nerd Fonts project"),
+                           NerdCharSelect::NerdFontsData::version(),
+                           u"https://www.nerdfonts.com"_s,
+                           KAboutLicense::MIT);
+    aboutData.addComponent(i18n("KCharSelect widget"),
+                           i18n("Character table, search and Unicode data from KDE Frameworks KWidgetsAddons"),
+                           u"6.24.0"_s,
+                           u"https://invent.kde.org/frameworks/kwidgetsaddons"_s,
+                           KAboutLicense::LGPL_V2);
 
     aboutData.addAuthor(i18n("Link"), i18n("NerdCharSelect fork maintainer"));
 

@@ -1,10 +1,12 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="nerdcharselect" version="4">
+<gui name="nerdcharselect" version="5">
 <MenuBar>
   <Menu name="edit"><text>&amp;Edit</text>
     <Action name="copy_clip"/>
     <Action name="copy_utf_8"/>
     <Action name="copy_html"/>
+    <Action name="copy_nf_name"/>
+    <Action name="copy_as"/>
     <Action name="from_clip"/>
     <Action name="from_clip_utf8"/>
     <Separator/>
