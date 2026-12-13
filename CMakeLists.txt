@@ -1,6 +1,6 @@
 cmake_minimum_required (VERSION 3.16 FATAL_ERROR)
 
-project(nerdcharselect VERSION 0.1.0)
+project(nerdcharselect VERSION 0.9.0)
 
 set (QT_MIN_VERSION "6.7.0")
 set (KF_MIN_VERSION "6.6.0")

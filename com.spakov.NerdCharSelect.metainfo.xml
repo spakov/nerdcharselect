@@ -32,6 +32,18 @@
   </provides>
   <launchable type="desktop-id">com.spakov.NerdCharSelect.desktop</launchable>
   <releases>
+    <release version="0.9.0" date="2026-12-13">
+      <description>
+        <ul>
+          <li>Emoji, including skin tone, flag and ZWJ sequences, in your color emoji font</li>
+          <li>When each character arrived: Unicode and emoji versions, and Nerd Fonts history back to 1.1.0, including glyphs that moved</li>
+          <li>Glyphs that mean something else in the selected font's Nerd Fonts version are highlighted</li>
+          <li>A sidebar with search replaces the section and block lists</li>
+          <li>A Fonts tab: fonts grouped by name, with formats, color and variable fonts, filters, previews and the fonts that have a character</li>
+          <li>Unicode 18.0</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-05"/>
   </releases>
 </component>
