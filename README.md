@@ -23,6 +23,17 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
   keyword, or paste a character or emoji
 - Info panel with every class name for a glyph, and identification of legacy
   `nf-mdi-*` glyphs removed in Nerd Fonts 3.0, with links to their replacements
+- A Fonts tab in the sidebar:
+  - Installed fonts grouped by name (Noto Sans › Arabic, Mono › CJK JP…; Monofur
+    Nerd Font › Mono, Propo), with their styles
+  - Badges for Nerd Fonts version, color, variable, bitmap, Type 1 and WOFF/WOFF2
+    fonts; details (file, format, foundry) in the tooltip
+  - Filter by name, or to color, monospaced, variable or Nerd Fonts fonts, or to
+    fonts that have the selected character
+  - Hover a font to preview the table in it; click to use it, including a
+    particular style. Right-click a color font to use it for emoji.
+- "Fonts with This Character" in the info panel, each drawn in that font
+- Emoji use the system's emoji font (fontconfig's `emoji` alias) unless you pick another
 - Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape
   sequences (Python/C/Bash, JSON/JavaScript, Rust/Swift/Lua, UTF-8 bytes, CSS)
 - An "Emoji" section with one block per emoji group and a header row per
@@ -45,7 +56,9 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
 
 Requires Qt 6, KDE Frameworks 6 (Bookmarks, CoreAddons, Crash, I18n,
 WidgetsAddons, XmlGui, ConfigWidgets, IconThemes), extra-cmake-modules and
-Python 3 (to generate the Nerd Fonts data at build time).
+Python 3 (to generate the Nerd Fonts data at build time). fontconfig is
+recommended: without it, the Fonts tab knows only what Qt does (families,
+styles, monospace), and there is no per-character font coverage.
 
 Glyphs are drawn with your installed fonts. On first start NerdCharSelect
 picks an installed Nerd Font (preferring the icon-only "Symbols Nerd Font
