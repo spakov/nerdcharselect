@@ -6,6 +6,8 @@
 #ifndef NERDFONTSDATA_P_H
 #define NERDFONTSDATA_P_H
 
+#include <QByteArray>
+#include <QDate>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -32,8 +34,47 @@ public:
         uint replacement; // nf-md-* glyph with the same name, or 0 if there is none
     };
 
+    // Where a name was in some releases (see nerdfonts/history.tsv)
+    struct HistoryEntry {
+        QString className; // e.g. "nf-dev-github"
+        uint codePoint;
+        int first; // release indexes, inclusive
+        int last;
+    };
+
     // Nerd Fonts release the data was generated from, e.g. "3.5.1"
     static QString version();
+
+    // Releases with known glyph lists, oldest first. The oldest (1.1.0) is the
+    // first that published one, so "added in 1.1.0" means "in 1.1.0 or earlier".
+    static int releaseCount();
+    static QString releaseVersion(int release); // e.g. "3.3.0"
+    static QDate releaseDate(int release);
+    // Index of a version such as "3.2.1" or "v3.2.1", or -1
+    static int releaseIndex(const QString &version);
+    // Newest release that is not newer than version, e.g. "3.2.2" -> 3.2.1; -1 if older than all
+    static int releaseAtOrBefore(const QString &version);
+
+    // Every name that has ever been at c, ordered by first release
+    static QList<HistoryEntry> historyAt(uint c);
+    // Every code point a name has been at, ordered by first release
+    static QList<HistoryEntry> historyOf(const QString &className);
+    // First release with this name (at any code point), or -1
+    static int firstRelease(const QString &className);
+    // Names at c in a release
+    static QStringList classNamesIn(uint c, int release);
+
+    // Code points whose current name arrived there in a release (a new glyph, or one
+    // that moved there), ascending
+    static QList<uint> arrivedIn(int release);
+    // Code points that had a glyph in some release but have none now, ascending
+    static QList<uint> vacated();
+    // Display name of the icon set a class name belongs to, also for removed sets
+    static QString setNameForClass(const QString &className);
+
+    // The Nerd Fonts version a patched font was made with, from its 'name' table
+    // (the version string ends in "Nerd Fonts 3.5.1"), or an empty string
+    static QString versionFromNameTable(const QByteArray &nameTable);
 
     static int setCount();
     static QString setName(int set);

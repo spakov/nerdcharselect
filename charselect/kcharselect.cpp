@@ -7,6 +7,7 @@
 */
 
 #include "kcharselect.h"
+#include "emojidata_p.h"
 #include "kcharselect_p.h"
 #include "nerdfontsdata_p.h"
 
@@ -20,11 +21,14 @@
 #include <QDebug>
 #include <QDoubleSpinBox>
 #include <QFontComboBox>
+#include <QFontDatabase>
+#include <QGlyphRun>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QRegularExpression>
 #include <QSplitter>
 #include <QTextBrowser>
+#include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
 
@@ -33,6 +37,92 @@ namespace NerdCharSelect
 {
 
 Q_GLOBAL_STATIC(KCharSelectData, s_data)
+
+// NerdCharSelect: the installed color emoji font, or an empty string
+static QString emojiFontFamily()
+{
+    static const QString family = EmojiData::preferredFontFamily(QFontDatabase::families());
+    return family;
+}
+
+// NerdCharSelect: whether font draws text as one glyph of its own. A color emoji
+// font without a newer emoji sequence draws its parts side by side.
+static bool drawsAsOneGlyph(const QString &text, const QFont &font)
+{
+    const QString family = QRawFont::fromFont(font).familyName();
+    QTextLayout layout(text, font);
+    layout.beginLayout();
+    layout.createLine();
+    layout.endLayout();
+    int glyphs = 0;
+    const QList<QGlyphRun> runs = layout.glyphRuns();
+    for (const QGlyphRun &run : runs) {
+        if (run.rawFont().familyName() != family) {
+            return false;
+        }
+        const QList<quint32> indexes = run.glyphIndexes();
+        for (quint32 glyph : indexes) {
+            if (glyph == 0) { // .notdef
+                return false;
+            }
+        }
+        glyphs += indexes.size();
+    }
+    return glyphs == 1;
+}
+
+// The Nerd Fonts version a patched font was made with, or an empty string
+static QString fontNerdFontsVersion(const QFont &font)
+{
+    static QHash<QString, QString> cache;
+    const QString key = font.family() + QLatin1Char('/') + font.styleName();
+    const auto it = cache.constFind(key);
+    if (it != cache.constEnd()) {
+        return it.value();
+    }
+    const QRawFont raw = QRawFont::fromFont(font);
+    const QString version = raw.isValid() ? NerdFontsData::versionFromNameTable(raw.fontTable("name")) : QString();
+    cache.insert(key, version);
+    return version;
+}
+
+// NerdCharSelect: the release a font was made with, if it's older than the data; -1 otherwise
+static int outdatedFontRelease(const QFont &font)
+{
+    const QString version = fontNerdFontsVersion(font);
+    if (version.isEmpty()) {
+        return -1;
+    }
+    const int release = NerdFontsData::releaseAtOrBefore(version);
+    return release < NerdFontsData::releaseCount() - 1 ? release : -1;
+}
+
+// NerdCharSelect: when c was added, for tooltips: "Added in Unicode 6.0 (Emoji 1.0)",
+// "Added in Emoji 13.1", "Added in Nerd Fonts 3.3.0"
+static QString addedInText(uint c)
+{
+    const QString nerdName = NerdFontsData::primaryClassName(c);
+    if (!nerdName.isEmpty()) {
+        const int release = NerdFontsData::firstRelease(nerdName);
+        if (release == 0) {
+            return QCoreApplication::translate("KCharSelect", "Added in Nerd Fonts %1 or earlier").arg(NerdFontsData::releaseVersion(release));
+        }
+        return QCoreApplication::translate("KCharSelect", "Added in Nerd Fonts %1").arg(NerdFontsData::releaseVersion(release));
+    }
+    const int emoji = EmojiData::indexOf(c);
+    if (EmojiData::isSequenceId(c)) {
+        return QCoreApplication::translate("KCharSelect", "Added in Emoji %1").arg(EmojiData::versionName(EmojiData::emojiVersion(emoji)));
+    }
+    const int age = UnicodeVersions::age(c);
+    if (age == -1) {
+        return QString();
+    }
+    if (emoji != -1) {
+        return QCoreApplication::translate("KCharSelect", "Added in Unicode %1 (Emoji %2)")
+            .arg(UnicodeVersions::name(age), EmojiData::versionName(EmojiData::emojiVersion(emoji)));
+    }
+    return QCoreApplication::translate("KCharSelect", "Added in Unicode %1").arg(UnicodeVersions::name(age));
+}
 
 class KCharSelectTablePrivate
 {
@@ -45,11 +135,13 @@ public:
     KCharSelectTable *const q;
 
     QFont font;
+    QFont emojiFont; // NerdCharSelect
     KCharSelectItemModel *model = nullptr;
     QList<uint> chars;
     uint chr = 0;
 
     void resizeCells();
+    void applySpans(); // NerdCharSelect: group headers span the whole row
     void doubleClicked(const QModelIndex &index);
     void slotSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
 };
@@ -63,6 +155,7 @@ public:
         uint c;
         bool fromSearch;
         QString searchString;
+        int block = -1; // NerdCharSelect: the block it was shown in, such as an emoji group
     };
 
     enum {
@@ -109,6 +202,7 @@ public:
     void searchEditChanged();
     void search();
     void linkClicked(QUrl url);
+    void showBlock(int block); // NerdCharSelect
 };
 
 } // namespace NerdCharSelect
@@ -160,10 +254,26 @@ void KCharSelectTable::setFont(const QFont &_font)
 {
     QTableView::setFont(_font);
     d->font = _font;
+    // NerdCharSelect: emoji are drawn at the same size with the color emoji font
+    d->emojiFont = _font;
+    if (!emojiFontFamily().isEmpty()) {
+        d->emojiFont.setFamilies({emojiFontFamily()});
+        d->emojiFont.setStyleStrategy(QFont::NoFontMerging);
+    }
     if (d->model) {
-        d->model->setFont(_font);
+        d->model->setFont(_font, d->emojiFont);
     }
     d->resizeCells();
+}
+
+bool KCharSelectTable::showsEmoji() const
+{
+    return d->model && d->model->showsEmoji();
+}
+
+QFont KCharSelectTable::emojiFont() const
+{
+    return d->emojiFont;
 }
 
 uint KCharSelectTable::chr()
@@ -183,19 +293,32 @@ QList<uint> KCharSelectTable::displayedChars() const
 
 void KCharSelectTable::setChar(uint c)
 {
-    int pos = d->chars.indexOf(c);
-    if (pos != -1) {
-        setCurrentIndex(model()->index(pos / model()->columnCount(), pos % model()->columnCount()));
+    if (!d->model) {
+        return;
+    }
+    const QModelIndex index = d->model->indexOfChar(c);
+    if (index.isValid()) {
+        setCurrentIndex(index);
     }
 }
 
 void KCharSelectTable::setContents(const QList<uint> &chars)
 {
-    d->chars = chars;
+    BlockLayout layout;
+    layout.chars = chars;
+    setContents(layout);
+}
+
+void KCharSelectTable::setContents(const BlockLayout &layout)
+{
+    d->chars = layout.chars;
 
     auto oldModel = d->model;
-    d->model = new KCharSelectItemModel(chars, d->font, this);
+    d->model = new KCharSelectItemModel(layout, d->font, d->emojiFont, this);
     setModel(d->model);
+    connect(d->model, &QAbstractItemModel::layoutChanged, this, [this]() {
+        d->applySpans();
+    });
     d->resizeCells();
 
     // Setting a model changes the selectionModel. Make sure to always reconnect.
@@ -271,10 +394,15 @@ void KCharSelectTablePrivate::resizeCells()
     // (testcase: Malayalam characters)
     int maxCharWidth = 0;
     const QList<uint> chars = model->chars();
+    const QFontMetrics emojiMetrics(emojiFont);
     for (int i = 0; i < chars.size(); ++i) {
-        char32_t thisChar = chars.at(i);
-        if (s_data()->isPrint(thisChar)) {
-            maxCharWidth = qMax(maxCharWidth, fontMetrics.boundingRect(QString::fromUcs4(&thisChar, 1)).width());
+        const uint thisChar = chars.at(i);
+        // NerdCharSelect: color emoji are about as wide as they are high, and measuring
+        // thousands of sequences is slow
+        if (model->showsEmoji() || EmojiData::isSequenceId(thisChar)) {
+            maxCharWidth = qMax(maxCharWidth, emojiMetrics.height());
+        } else if (s_data()->isPrint(thisChar)) {
+            maxCharWidth = qMax(maxCharWidth, fontMetrics.boundingRect(glyphText(thisChar)).width());
         }
     }
     // Avoid too narrow cells
@@ -309,17 +437,33 @@ void KCharSelectTablePrivate::resizeCells()
 #else
     int new_h = fontMetrics.xHeight() * 3;
 #endif
-    const int fontHeight = fontMetrics.height();
+    const int fontHeight = model->showsEmoji() ? qMax(fontMetrics.height(), emojiMetrics.height()) : fontMetrics.height();
     if (new_h < 5 || new_h < 4 + fontHeight) {
         new_h = qMax(5, 4 + fontHeight);
     }
-    vHeader->setMinimumSectionSize(new_h);
+    // NerdCharSelect: group header rows are sized for their label
+    const int headerHeight = QFontMetrics(q->QWidget::font()).height() + 6;
+    const QList<int> headerRows = model->headerRows();
+    vHeader->setMinimumSectionSize(qMin(new_h, headerHeight));
     for (int i = 0; i < rows; ++i) {
-        vHeader->resizeSection(i, new_h);
+        vHeader->resizeSection(i, headerRows.contains(i) ? headerHeight : new_h);
     }
+    applySpans();
 
     q->setUpdatesEnabled(true);
     q->setChar(oldChar);
+}
+
+void KCharSelectTablePrivate::applySpans()
+{
+    q->clearSpans();
+    if (!model || model->columnCount() < 2) {
+        return;
+    }
+    const QList<int> headerRows = model->headerRows();
+    for (int row : headerRows) {
+        q->setSpan(row, 0, 1, model->columnCount());
+    }
 }
 
 void KCharSelectTablePrivate::doubleClicked(const QModelIndex &index)
@@ -658,7 +802,7 @@ void KCharSelect::setCurrentCodePoint(uint c)
         qCritical("You must setAllPlanesEnabled(true) to use non-BMP characters");
         c = QChar::ReplacementCharacter;
     }
-    if (c > QChar::LastValidCodePoint) {
+    if (c > QChar::LastValidCodePoint && !EmojiData::isSequenceId(c)) { // NerdCharSelect: emoji sequences have IDs above
         qCWarning(NerdCharSelectWidgetLog, "Code point outside Unicode range");
         c = QChar::LastValidCodePoint;
     }
@@ -701,6 +845,7 @@ void KCharSelectPrivate::historyAdd(uint c, bool fromSearch, const QString &sear
     item.c = c;
     item.fromSearch = fromSearch;
     item.searchString = searchString;
+    item.block = blockCombo->currentData().isValid() ? blockCombo->currentData().toInt() : -1;
     history.append(item);
 
     inHistory = history.count() - 1;
@@ -730,7 +875,13 @@ void KCharSelectPrivate::showFromHistory(int index)
         charTable->setChar(item.c);
     } else {
         searchLine->clear();
-        q->setCurrentCodePoint(item.c);
+        // NerdCharSelect: go back to the block it was in, if it is still there
+        if (item.block >= 0 && s_data()->blockContents(item.block).contains(item.c)) {
+            showBlock(item.block);
+            charTable->setChar(item.c);
+        } else {
+            q->setCurrentCodePoint(item.c);
+        }
     }
     historyEnabled = oldHistoryEnabled;
 }
@@ -804,13 +955,82 @@ void KCharSelectPrivate::updateCurrentChar(uint c)
     slotUpdateUnicode(c);
 }
 
+// NerdCharSelect: helpers for the detail browser
+namespace
+{
+QString heading(const QString &title)
+{
+    return QLatin1String("<p style=\"margin-bottom: 0px;\"><b>") + title.toHtmlEscaped() + QLatin1String("</b></p><ul style=\"margin-top: 0px;\">");
+}
+
+QString codeLink(uint c, const QString &label)
+{
+    return QLatin1String("<a href=\"") + QString::number(c, 16) + QLatin1String("\">") + label + QLatin1String("</a>");
+}
+
+QString blockLink(int block, const QString &label)
+{
+    if (block < 0) {
+        return label.toHtmlEscaped();
+    }
+    return QLatin1String("<a href=\"block:") + QString::number(block) + QLatin1String("\">") + label.toHtmlEscaped() + QLatin1String("</a>");
+}
+
+QString code(const QString &className)
+{
+    return QLatin1String("<code>") + className.toHtmlEscaped() + QLatin1String("</code>");
+}
+
+// "3.3.0", or "1.1.0 or earlier" for the oldest release with a glyph list
+QString releaseText(int release)
+{
+    if (release == 0) {
+        return QCoreApplication::translate("KCharSelect", "%1 or earlier", "Nerd Fonts version").arg(NerdFontsData::releaseVersion(release));
+    }
+    return NerdFontsData::releaseVersion(release);
+}
+
+QString releaseLink(int release)
+{
+    return blockLink(s_data()->nerdFontsReleaseBlock(release), releaseText(release));
+}
+
+// "in 2.0.0–3.0.0", or "up to 3.2.1" when it was in the oldest release with a glyph list
+QString releaseRange(int first, int last)
+{
+    if (first == 0) {
+        return QCoreApplication::translate("KCharSelect", "up to %1", "Nerd Fonts releases").arg(NerdFontsData::releaseVersion(last));
+    }
+    if (first == last) {
+        return QCoreApplication::translate("KCharSelect", "in %1", "Nerd Fonts release").arg(NerdFontsData::releaseVersion(first));
+    }
+    return QCoreApplication::translate("KCharSelect", "in %1–%2", "Nerd Fonts releases").arg(NerdFontsData::releaseVersion(first), NerdFontsData::releaseVersion(last));
+}
+
+} // namespace
+
 void KCharSelectPrivate::slotUpdateUnicode(uint c)
 {
-    QString html = QLatin1String("<p>") + tr("Character:") + QLatin1Char(' ') + s_data()->display(c, charTable->font()) + QLatin1Char(' ')
-        + s_data()->formatCode(c) + QLatin1String("<br />");
+    // NerdCharSelect: c may be an emoji sequence ID; the emoji font draws emoji in emoji blocks
+    const bool sequence = EmojiData::isSequenceId(c);
+    const int emoji = sequence ? EmojiData::indexOf(c) : EmojiData::indexForCodePoint(c);
+    const bool drawnAsEmoji = !emojiFontFamily().isEmpty() && (sequence || charTable->showsEmoji());
+    const QFont displayFont = drawnAsEmoji ? charTable->emojiFont() : charTable->font();
+    const QList<uint> codePoints = sequence ? EmojiData::codePoints(emoji) : QList<uint>{c};
+
+    QString html = QLatin1String("<p>") + tr("Character:") + QLatin1Char(' ') + s_data()->display(c, displayFont) + QLatin1Char(' ');
+    QStringList codes;
+    for (uint cp : codePoints) {
+        codes.append(s_data()->formatCode(cp));
+    }
+    html += codes.join(QLatin1Char(' ')) + QLatin1String("<br />");
 
     // NerdCharSelect: say when the glyph comes from a fallback font
-    if (s_data()->isPrint(c) && !QRawFont::fromFont(charTable->font()).supportsCharacter(c)) {
+    if (drawnAsEmoji) {
+        if (!drawsAsOneGlyph(glyphText(c), displayFont)) {
+            html += QLatin1String("<i>") + tr("Not supported by the emoji font “%1”.").arg(displayFont.family().toHtmlEscaped()) + QLatin1String("</i><br />");
+        }
+    } else if (s_data()->isPrint(c) && !QRawFont::fromFont(charTable->font()).supportsCharacter(c)) {
         html += QLatin1String("<i>") + tr("Not in the font “%1”; shown with a fallback font if one has it.").arg(charTable->font().family().toHtmlEscaped())
             + QLatin1String("</i><br />");
     }
@@ -821,40 +1041,128 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         html += tr("Name: ") + name.toHtmlEscaped() + QLatin1String("</p>");
     }
 
-    // NerdCharSelect: Nerd Fonts class names and icon sets
+    // NerdCharSelect: emoji name, group, version and keywords
+    if (emoji != -1) {
+        html += heading(tr("Emoji"));
+        if (EmojiData::id(emoji) != c) {
+            // U+2764 is the text form of ❤️ U+2764 U+FE0F
+            html += QLatin1String("<li>") + tr("Emoji form: %1")
+                .arg(codeLink(EmojiData::id(emoji), EmojiData::text(emoji).toHtmlEscaped() + QLatin1Char(' ') + EmojiData::name(emoji).toHtmlEscaped()))
+                + QLatin1String("</li>");
+        } else {
+            html += QLatin1String("<li>") + tr("Name: %1").arg(EmojiData::name(emoji).toHtmlEscaped()) + QLatin1String("</li>");
+        }
+        const int group = EmojiData::group(emoji);
+        html += QLatin1String("<li>") + tr("Group: %1 › %2")
+            .arg(blockLink(s_data()->emojiGroupBlock(group), EmojiData::groupName(group)),
+                 KCharSelectData::subgroupLabel(EmojiData::subgroup(emoji)).toHtmlEscaped())
+            + QLatin1String("</li>");
+        const int version = EmojiData::emojiVersion(emoji);
+        html += QLatin1String("<li>") + tr("Added in: %1").arg(blockLink(s_data()->emojiVersionBlock(version), tr("Emoji %1").arg(EmojiData::versionName(version))))
+            + QLatin1String("</li>");
+        const QStringList keywords = EmojiData::keywords(emoji);
+        if (!keywords.isEmpty()) {
+            html += QLatin1String("<li>") + tr("Keywords: %1").arg(keywords.join(QStringLiteral(" · ")).toHtmlEscaped()) + QLatin1String("</li>");
+        }
+        html += QLatin1String("</ul>");
+        if (sequence) {
+            html += heading(tr("Code Points"));
+            for (uint cp : codePoints) {
+                html += QLatin1String("<li>") + codeLink(cp, s_data()->formatCode(cp) + QLatin1Char(' ') + s_data()->name(cp).toHtmlEscaped())
+                    + QLatin1String("</li>");
+            }
+            html += QLatin1String("</ul>");
+        }
+    }
+
+    // NerdCharSelect: Nerd Fonts class names and icon sets, and when they got here
     const QList<NerdFontsData::Glyph> nerdGlyphs = NerdFontsData::glyphs(c);
     if (!nerdGlyphs.isEmpty()) {
-        html += QLatin1String("<p style=\"margin-bottom: 0px;\"><b>") + tr("Nerd Fonts") + QLatin1String("</b></p><ul style=\"margin-top: 0px;\">");
+        html += heading(tr("Nerd Fonts"));
         for (const NerdFontsData::Glyph &glyph : nerdGlyphs) {
-            html += QLatin1String("<li><code>") + glyph.className.toHtmlEscaped() + QLatin1String("</code> (")
-                + NerdFontsData::setName(glyph.set).toHtmlEscaped() + QLatin1String(")</li>");
+            html += QLatin1String("<li>") + code(glyph.className) + QLatin1String(" (") + NerdFontsData::setName(glyph.set).toHtmlEscaped() + QLatin1String(")<br />");
+            const QList<NerdFontsData::HistoryEntry> places = NerdFontsData::historyOf(glyph.className);
+            if (!places.isEmpty()) {
+                html += tr("Added in Nerd Fonts %1").arg(releaseLink(places.first().first));
+                // Where the name was before it came here
+                for (const NerdFontsData::HistoryEntry &place : places) {
+                    if (place.codePoint != c) {
+                        html += QLatin1String("<br />")
+                            + tr("At %1 %2").arg(codeLink(place.codePoint, s_data()->formatCode(place.codePoint)), releaseRange(place.first, place.last));
+                    } else if (place.first != places.first().first) {
+                        html += QLatin1String("<br />") + tr("Here since %1").arg(releaseLink(place.first));
+                    }
+                }
+            }
+            html += QLatin1String("</li>");
         }
         const QList<NerdFontsData::LegacyGlyph> replaced = NerdFontsData::legacyReplacedBy(c);
         for (const NerdFontsData::LegacyGlyph &legacy : replaced) {
-            html += QLatin1String("<li>") + tr("Replaces <code>%1</code>, removed in Nerd Fonts 3.0 (was %2)").arg(legacy.className, s_data()->formatCode(legacy.oldCodePoint))
+            html += QLatin1String("<li>")
+                + tr("Replaces %1, removed in Nerd Fonts 3.0 (was %2)").arg(code(legacy.className), codeLink(legacy.oldCodePoint, s_data()->formatCode(legacy.oldCodePoint)))
                 + QLatin1String("</li>");
         }
         html += QLatin1String("</ul>");
     }
 
-    // NerdCharSelect: legacy Material Design names that used to live at this code point
-    const QList<NerdFontsData::LegacyGlyph> legacyGlyphs = NerdFontsData::legacyAt(c);
-    if (!legacyGlyphs.isEmpty()) {
-        html += QLatin1String("<p style=\"margin-bottom: 0px;\"><b>") + tr("Removed Nerd Fonts Glyph") + QLatin1String("</b></p><ul style=\"margin-top: 0px;\">");
-        for (const NerdFontsData::LegacyGlyph &legacy : legacyGlyphs) {
-            html += QLatin1String("<li><code>") + legacy.className + QLatin1String("</code>: ");
-            if (legacy.replacement != 0) {
-                const QString code = s_data()->formatCode(legacy.replacement, 4, QString());
-                html += tr("removed in Nerd Fonts 3.0, replaced by %1")
-                            .arg(QLatin1String("<a href=\"") + code + QLatin1String("\"><code>") + NerdFontsData::primaryClassName(legacy.replacement)
-                                 + QLatin1String("</code> U+") + code + QLatin1String("</a>"));
-            } else {
-                html += tr("removed in Nerd Fonts 3.0, with no direct replacement");
-            }
-            html += QLatin1String("</li>");
+    // NerdCharSelect: names that used to be at this code point
+    const QList<NerdFontsData::HistoryEntry> history = NerdFontsData::historyAt(c);
+    QString earlier;
+    for (const NerdFontsData::HistoryEntry &entry : history) {
+        if (entry.last == NerdFontsData::releaseCount() - 1) {
+            continue; // still here, listed above
         }
-        html += QLatin1String("</ul>");
+        earlier += QLatin1String("<li>") + code(entry.className) + QLatin1String(": ") + tr("here %1").arg(releaseRange(entry.first, entry.last));
+        const QList<NerdFontsData::HistoryEntry> places = NerdFontsData::historyOf(entry.className);
+        const NerdFontsData::HistoryEntry &latest = places.last();
+        if (latest.last == NerdFontsData::releaseCount() - 1) {
+            earlier += QLatin1String(", ") + tr("now at %1").arg(codeLink(latest.codePoint, s_data()->formatCode(latest.codePoint)));
+        } else {
+            earlier += QLatin1String(", ") + tr("removed in %1").arg(releaseLink(latest.last + 1));
+            const QList<NerdFontsData::LegacyGlyph> legacy = NerdFontsData::legacyAt(c);
+            for (const NerdFontsData::LegacyGlyph &l : legacy) {
+                if (l.className == entry.className && l.replacement != 0) {
+                    earlier += QLatin1String(", ")
+                        + tr("replaced by %1").arg(codeLink(l.replacement, code(NerdFontsData::primaryClassName(l.replacement)) + QLatin1Char(' ') + s_data()->formatCode(l.replacement)));
+                }
+            }
+        }
+        earlier += QLatin1String("</li>");
     }
+    if (!earlier.isEmpty()) {
+        html += heading(tr("Earlier Nerd Fonts Glyphs Here")) + earlier + QLatin1String("</ul>");
+    }
+
+    // NerdCharSelect: what this code point is in the selected font's Nerd Fonts version
+    if (!history.isEmpty()) {
+        const QString fontVersion = fontNerdFontsVersion(charTable->font());
+        if (!fontVersion.isEmpty()) {
+            html += heading(tr("Selected Font"));
+            html += QLatin1String("<li>") + tr("“%1” was made with Nerd Fonts %2").arg(charTable->font().family().toHtmlEscaped(), fontVersion.toHtmlEscaped())
+                + QLatin1String("</li>");
+            const int release = NerdFontsData::releaseAtOrBefore(fontVersion);
+            QStringList current;
+            for (const NerdFontsData::Glyph &glyph : nerdGlyphs) {
+                current.append(glyph.className);
+            }
+            current.sort();
+            if (release >= 0) {
+                const QStringList then = NerdFontsData::classNamesIn(c, release);
+                if (then != current) {
+                    QStringList names;
+                    for (const QString &n : then) {
+                        names.append(code(n));
+                    }
+                    html += QLatin1String("<li><b>")
+                        + (then.isEmpty() ? tr("In Nerd Fonts %1, nothing was at this code point").arg(NerdFontsData::releaseVersion(release))
+                                          : tr("In Nerd Fonts %1, this code point was %2").arg(NerdFontsData::releaseVersion(release), names.join(QStringLiteral(", "))))
+                        + QLatin1String("</b></li>");
+                }
+            }
+            html += QLatin1String("</ul>");
+        }
+    }
+
     const QStringList aliases = s_data()->aliases(c);
     const QStringList notes = s_data()->notes(c);
     const QList<uint> seeAlso = s_data()->seeAlso(c);
@@ -976,11 +1284,24 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         html += QLatin1String("</p>");
     }
 
-    html += QLatin1String("<p><b>") + tr("General Character Properties") + QLatin1String("</b><br>");
-    html += tr("Block: ") + s_data()->block(c) + QLatin1String("<br>");
-    html += tr("Unicode category: ") + s_data()->categoryText(s_data()->category(c)) + QLatin1String("</p>");
+    if (!sequence) {
+        html += QLatin1String("<p><b>") + tr("General Character Properties") + QLatin1String("</b><br>");
+        html += tr("Block: ") + s_data()->block(c) + QLatin1String("<br>");
+        html += tr("Unicode category: ") + s_data()->categoryText(s_data()->category(c));
+        // NerdCharSelect: the Unicode version
+        const int age = UnicodeVersions::age(c);
+        if (age != -1) {
+            html += QLatin1String("<br>") + tr("Added in: %1").arg(blockLink(s_data()->isCovered(c) ? s_data()->unicodeVersionBlock(age) : -1,
+                                                                             tr("Unicode %1").arg(UnicodeVersions::name(age))));
+        } else {
+            html += QLatin1String("<br>") + tr("Not assigned in Unicode %1").arg(UnicodeVersions::version());
+        }
+        html += QLatin1String("</p>");
+    }
 
-    const QByteArray utf8 = QString::fromUcs4(reinterpret_cast<char32_t *>(&c), 1).toUtf8();
+    // NerdCharSelect: an emoji sequence is several code points
+    const QString text = glyphText(c);
+    const QByteArray utf8 = text.toUtf8();
 
     html += QLatin1String("<p><b>") + tr("Various Useful Representations") + QLatin1String("</b><br>");
     html += tr("UTF-8:");
@@ -988,17 +1309,20 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         html += QLatin1Char(' ') + s_data()->formatCode(c, 2, QStringLiteral("0x"));
     }
     html += QLatin1String("<br>") + tr("UTF-16: ");
-    if (QChar::requiresSurrogates(c)) {
-        html += s_data()->formatCode(QChar::highSurrogate(c), 4, QStringLiteral("0x"));
-        html += QLatin1Char(' ') + s_data->formatCode(QChar::lowSurrogate(c), 4, QStringLiteral("0x"));
-    } else {
-        html += s_data()->formatCode(c, 4, QStringLiteral("0x"));
+    QStringList units;
+    for (QChar unit : text) {
+        units.append(s_data()->formatCode(unit.unicode(), 4, QStringLiteral("0x")));
     }
+    html += units.join(QLatin1Char(' '));
     html += QLatin1String("<br>") + tr("C octal escaped UTF-8: ");
     for (unsigned char c : utf8) {
         html += s_data()->formatCode(c, 3, QStringLiteral("\\"), 8);
     }
-    html += QLatin1String("<br>") + tr("XML decimal entity:") + QLatin1String(" &amp;#") + QString::number(c) + QLatin1String(";</p>");
+    html += QLatin1String("<br>") + tr("XML decimal entity:");
+    for (uint cp : codePoints) {
+        html += QLatin1String(" &amp;#") + QString::number(cp) + QLatin1Char(';');
+    }
+    html += QLatin1String("</p>");
 
     detailBrowser->setHtml(html);
 }
@@ -1070,12 +1394,25 @@ void KCharSelectPrivate::blockSelected(int index)
         // the selected block already contains the selected character
         return;
     }
-    const QList<uint> contents = s_data()->blockContents(block);
+    // NerdCharSelect: extra blocks have group headers and may show emoji
+    const BlockLayout layout = s_data()->blockLayout(block);
     if (sectionCombo->currentIndex() > 0) {
-        charTable->setContents(contents);
+        charTable->setContents(layout);
     }
     Q_EMIT q->displayedCharsChanged();
-    charTable->setChar(contents[0]);
+    if (!layout.chars.isEmpty()) {
+        charTable->setChar(layout.chars.first());
+    }
+}
+
+void KCharSelectPrivate::showBlock(int block)
+{
+    const int section = s_data()->sectionIndex(block);
+    sectionCombo->setCurrentIndex(section);
+    const int index = blockCombo->findData(block);
+    if (index != -1) {
+        blockCombo->setCurrentIndex(index);
+    }
 }
 
 void KCharSelectPrivate::searchEditChanged()
@@ -1114,21 +1451,56 @@ void KCharSelectPrivate::search()
         contents.erase(std::remove_if(contents.begin(), contents.end(), QChar::requiresSurrogates), contents.end());
     }
 
-    charTable->setContents(contents);
-    Q_EMIT q->displayedCharsChanged();
+    // NerdCharSelect: group results by kind when there's more than one
+    BlockLayout layout;
+    QList<uint> kinds[3];
+    for (uint c : std::as_const(contents)) {
+        kinds[EmojiData::isSequenceId(c) ? 2 : NerdFontsData::contains(c) ? 1 : 0].append(c);
+    }
+    const QString labels[3] = {tr("Characters"), tr("Nerd Fonts"), tr("Emoji Sequences")};
+    const int nonEmpty = int(!kinds[0].isEmpty()) + int(!kinds[1].isEmpty()) + int(!kinds[2].isEmpty());
+    // The best match (an exact code point or pasted emoji) comes first, so its group does too
+    QList<int> order{0, 1, 2};
     if (!contents.isEmpty()) {
-        charTable->setChar(contents[0]);
+        const int firstKind = EmojiData::isSequenceId(contents.first()) ? 2 : NerdFontsData::contains(contents.first()) ? 1 : 0;
+        order.removeOne(firstKind);
+        order.prepend(firstKind);
+    }
+    for (int kind : std::as_const(order)) {
+        if (kinds[kind].isEmpty()) {
+            continue;
+        }
+        if (nonEmpty > 1) {
+            layout.groups.append({int(layout.chars.size()), labels[kind]});
+        }
+        layout.chars += kinds[kind];
+    }
+
+    charTable->setContents(layout);
+    Q_EMIT q->displayedCharsChanged();
+    if (!layout.chars.isEmpty()) {
+        charTable->setChar(layout.chars.first());
     }
 }
 
 void KCharSelectPrivate::linkClicked(QUrl url)
 {
     QString hex = url.toString();
+    // NerdCharSelect: "block:<index>" opens a block, such as the emoji added in a version
+    if (hex.startsWith(QLatin1String("block:"))) {
+        bool ok = false;
+        const int block = QStringView(hex).mid(6).toInt(&ok);
+        if (ok) {
+            searchLine->clear();
+            showBlock(block);
+        }
+        return;
+    }
     if (hex.size() > 6) {
         return;
     }
-    int unicode = hex.toInt(nullptr, 16);
-    if (unicode > QChar::LastValidCodePoint) {
+    uint unicode = hex.toUInt(nullptr, 16);
+    if (unicode > QChar::LastValidCodePoint && !EmojiData::isSequenceId(unicode)) {
         return;
     }
     searchLine->clear();
@@ -1137,36 +1509,228 @@ void KCharSelectPrivate::linkClicked(QUrl url)
 
 ////
 
+KCharSelectItemModel::KCharSelectItemModel(const BlockLayout &layout, const QFont &font, const QFont &emojiFont, QObject *parent)
+    : QAbstractTableModel(parent)
+    , m_layout(layout)
+    , m_font(font)
+    , m_rawFont(QRawFont::fromFont(font))
+    , m_emojiFont(emojiFont)
+    , m_fontRelease(outdatedFontRelease(font))
+{
+    m_columns = qMax(1, int(layout.chars.size()));
+    updateCells();
+}
+
+void KCharSelectItemModel::setFont(const QFont &font, const QFont &emojiFont)
+{
+    beginResetModel();
+    m_font = font;
+    m_rawFont = QRawFont::fromFont(font);
+    m_emojiFont = emojiFont;
+    m_emojiSupported.clear();
+    m_fontRelease = outdatedFontRelease(font);
+    m_outdated.clear();
+    endResetModel();
+}
+
+// NerdCharSelect: lay out groups, each starting on a new row under its header
+void KCharSelectItemModel::updateCells()
+{
+    m_cells.clear();
+    m_headerRows.clear();
+    m_cellOfChar.fill(-1, m_layout.chars.size());
+
+    const int count = m_layout.chars.size();
+    QList<BlockLayout::Group> groups = m_layout.groups;
+    if (groups.isEmpty() || groups.first().start != 0) {
+        groups.prepend({0, QString()});
+    }
+    for (int g = 0; g < groups.size(); ++g) {
+        const int start = groups.at(g).start;
+        const int end = g + 1 < groups.size() ? groups.at(g + 1).start : count;
+        if (start >= end) {
+            continue;
+        }
+        // The rows of one group are filled up to the last column; the next group starts fresh
+        while (m_cells.size() % m_columns != 0) {
+            m_cells.append(-1);
+        }
+        if (!groups.at(g).label.isEmpty()) {
+            m_headerRows.append(m_cells.size() / m_columns);
+            m_cells.append(-2 - g);
+            m_cells.append(QList<int>(m_columns - 1, -1));
+        }
+        for (int i = start; i < end; ++i) {
+            m_cellOfChar[i] = m_cells.size();
+            m_cells.append(i);
+        }
+    }
+    m_rows = (m_cells.size() + m_columns - 1) / m_columns;
+    // Keep the header labels for data()
+    m_layout.groups = groups;
+}
+
+QModelIndex KCharSelectItemModel::indexOfChar(uint c) const
+{
+    const int i = m_layout.chars.indexOf(c);
+    if (i == -1 || m_cellOfChar.at(i) < 0) {
+        return QModelIndex();
+    }
+    const int cell = m_cellOfChar.at(i);
+    return index(cell / m_columns, cell % m_columns);
+}
+
+bool KCharSelectItemModel::usesEmojiFont(uint c) const
+{
+    return !emojiFontFamily().isEmpty() && (m_layout.emoji || EmojiData::isSequenceId(c));
+}
+
+QStringList KCharSelectItemModel::outdatedNames(uint c) const
+{
+    if (m_fontRelease < 0 || usesEmojiFont(c)) {
+        return QStringList();
+    }
+    const auto cached = m_outdated.constFind(c);
+    if (cached != m_outdated.constEnd()) {
+        return cached.value();
+    }
+    QStringList result;
+    if (!NerdFontsData::historyAt(c).isEmpty()) {
+        QStringList current;
+        const QList<NerdFontsData::Glyph> glyphs = NerdFontsData::glyphs(c);
+        for (const NerdFontsData::Glyph &glyph : glyphs) {
+            current.append(glyph.className);
+        }
+        current.sort();
+        const QStringList then = NerdFontsData::classNamesIn(c, m_fontRelease);
+        if (then != current && !then.isEmpty()) {
+            result = then;
+        }
+    }
+    m_outdated.insert(c, result);
+    return result;
+}
+
+bool KCharSelectItemModel::fontHasGlyph(uint c) const
+{
+    if (!usesEmojiFont(c)) {
+        return m_rawFont.isValid() ? m_rawFont.supportsCharacter(c) : QFontMetrics(m_font).inFontUcs4(c);
+    }
+    // NerdCharSelect: an emoji is supported if the emoji font draws it as one glyph
+    const auto cached = m_emojiSupported.constFind(c);
+    if (cached != m_emojiSupported.constEnd()) {
+        return cached.value();
+    }
+    const bool supported = drawsAsOneGlyph(glyphText(c), m_emojiFont);
+    m_emojiSupported.insert(c, supported);
+    return supported;
+}
+
+Qt::ItemFlags KCharSelectItemModel::flags(const QModelIndex &index) const
+{
+    const int pos = m_columns * index.row() + index.column();
+    if (!index.isValid() || pos >= m_cells.size() || index.row() < 0 || index.column() < 0 || m_cells.at(pos) < 0) {
+        return m_cells.value(pos) <= -2 ? Qt::NoItemFlags : Qt::ItemIsDropEnabled;
+    }
+    return (Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+}
+
+QMimeData *KCharSelectItemModel::mimeData(const QModelIndexList &indexes) const
+{
+    if (indexes.size() != 1) {
+        return nullptr;
+    }
+    const QVariant character = data(indexes[0], CharacterRole);
+    if (character.userType() != QMetaType::UInt) {
+        return nullptr;
+    }
+    QMimeData *mimeData = new QMimeData();
+    mimeData->setText(glyphText(character.toUInt()));
+    return mimeData;
+}
+
 QVariant KCharSelectItemModel::data(const QModelIndex &index, int role) const
 {
-    int pos = m_columns * (index.row()) + index.column();
-    if (!index.isValid() || pos < 0 || pos >= m_chars.size() || index.row() < 0 || index.column() < 0) {
+    const int pos = m_columns * (index.row()) + index.column();
+    const int cell = m_cells.value(pos, -1);
+    if (!index.isValid() || index.row() < 0 || index.column() < 0 || cell == -1) {
         if (role == Qt::BackgroundRole) {
             return QVariant(qApp->palette().color(QPalette::Button));
         }
         return QVariant();
     }
 
-    char32_t c = m_chars[pos];
+    // NerdCharSelect: group header
+    if (cell <= -2) {
+        switch (role) {
+        case Qt::DisplayRole:
+            return m_layout.groups.at(-2 - cell).label;
+        case Qt::FontRole: {
+            QFont font = qApp->font();
+            font.setBold(true);
+            return font;
+        }
+        case Qt::TextAlignmentRole:
+            return QVariant(Qt::AlignLeading | Qt::AlignVCenter);
+        case Qt::BackgroundRole:
+            return QVariant(qApp->palette().color(QPalette::Window));
+        case Qt::ForegroundRole:
+            return QVariant(qApp->palette().color(QPalette::WindowText));
+        case HeaderRole:
+            return true;
+        default:
+            return QVariant();
+        }
+    }
+
+    const uint c = m_layout.chars.at(cell);
+    const QFont &font = usesEmojiFont(c) ? m_emojiFont : m_font;
     if (role == Qt::ToolTipRole) {
-        QString result = s_data()->display(c, m_font) + QLatin1String("<br />") + s_data()->name(c).toHtmlEscaped() + QLatin1String("<br />")
-            + tr("Unicode code point:") + QLatin1Char(' ') + s_data()->formatCode(c) + QLatin1String("<br />") + tr("In decimal", "Character")
-            + QLatin1Char(' ') + QString::number(c);
-        // NerdCharSelect
+        QString result = s_data()->display(c, font) + QLatin1String("<br />") + s_data()->name(c).toHtmlEscaped() + QLatin1String("<br />");
+        if (EmojiData::isSequenceId(c)) {
+            // NerdCharSelect
+            QStringList codes;
+            const QList<uint> codePoints = EmojiData::codePoints(EmojiData::indexOf(c));
+            for (uint cp : codePoints) {
+                codes.append(s_data()->formatCode(cp));
+            }
+            result += tr("Code points:") + QLatin1Char(' ') + codes.join(QLatin1Char(' '));
+        } else {
+            result += tr("Unicode code point:") + QLatin1Char(' ') + s_data()->formatCode(c) + QLatin1String("<br />") + tr("In decimal", "Character")
+                + QLatin1Char(' ') + QString::number(c);
+        }
+        // NerdCharSelect: when it was added
+        const QString added = addedInText(c);
+        if (!added.isEmpty()) {
+            result += QLatin1String("<br />") + added.toHtmlEscaped();
+        }
         if (s_data()->isPrint(c) && !fontHasGlyph(c)) {
-            result += QLatin1String("<br /><i>") + tr("Not in the selected font") + QLatin1String("</i>");
+            result += QLatin1String("<br /><i>") + (usesEmojiFont(c) ? tr("Not supported by the emoji font") : tr("Not in the selected font"))
+                + QLatin1String("</i>");
+        } else if (const QStringList then = outdatedNames(c); !then.isEmpty()) {
+            result += QLatin1String("<br /><i>")
+                + tr("The selected font (Nerd Fonts %1) has %2 here").arg(NerdFontsData::releaseVersion(m_fontRelease), then.join(QStringLiteral(", ")).toHtmlEscaped())
+                + QLatin1String("</i>");
         }
         return QVariant(result);
     } else if (role == Qt::TextAlignmentRole) {
         return QVariant(Qt::AlignHCenter | Qt::AlignVCenter);
     } else if (role == Qt::DisplayRole) {
         if (s_data()->isPrint(c)) {
-            return QVariant(QString::fromUcs4(&c, 1));
+            return QVariant(glyphText(c));
         }
         return QVariant();
     } else if (role == Qt::BackgroundRole) {
         // NerdCharSelect: shade glyphs the selected font lacks, even if a fallback font draws them
         if (fontHasGlyph(c) && s_data()->isPrint(c)) {
+            // NerdCharSelect: tint glyphs that mean something else in the font's older Nerd Fonts version
+            if (!outdatedNames(c).isEmpty()) {
+                const QColor base = qApp->palette().color(QPalette::Base);
+                const QColor warning(0xF6, 0x74, 0x00); // Breeze "neutral" orange
+                return QVariant(QColor::fromRgbF(base.redF() * 0.7f + warning.redF() * 0.3f,
+                                                 base.greenF() * 0.7f + warning.greenF() * 0.3f,
+                                                 base.blueF() * 0.7f + warning.blueF() * 0.3f));
+            }
             return QVariant(qApp->palette().color(QPalette::Base));
         } else {
             return QVariant(qApp->palette().color(QPalette::Button));
@@ -1178,7 +1742,7 @@ QVariant KCharSelectItemModel::data(const QModelIndex &index, int role) const
         }
         return QVariant();
     } else if (role == Qt::FontRole) {
-        return QVariant(m_font);
+        return QVariant(font);
     } else if (role == CharacterRole) {
         return QVariant(c);
     }
@@ -1204,7 +1768,9 @@ bool KCharSelectItemModel::dropMimeData(const QMimeData *data, Qt::DropAction ac
     if (text.isEmpty()) {
         return false;
     }
-    Q_EMIT showCharRequested(text.toUcs4().at(0));
+    // NerdCharSelect: a dropped emoji sequence shows that emoji
+    const int emoji = EmojiData::indexOfText(text.trimmed());
+    Q_EMIT showCharRequested(emoji != -1 ? EmojiData::id(emoji) : text.toUcs4().at(0));
     return true;
 }
 
@@ -1215,6 +1781,7 @@ void KCharSelectItemModel::setColumnCount(int columns)
     }
     Q_EMIT layoutAboutToBeChanged();
     m_columns = columns;
+    updateCells();
     Q_EMIT layoutChanged();
 }
 

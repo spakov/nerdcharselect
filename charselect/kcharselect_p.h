@@ -10,6 +10,7 @@
 
 #include <QAbstractTableModel>
 #include <QFont>
+#include <QHash>
 #include <QMimeData>
 #include <QRawFont>
 #include <QTableView>
@@ -51,6 +52,12 @@ public:
     void setChar(uint c);
     /*! Set the contents of the table to \a chars . */
     void setContents(const QList<uint> &chars);
+    // NerdCharSelect: contents with group header rows, maybe drawn with the emoji font
+    void setContents(const BlockLayout &layout);
+    // NerdCharSelect: whether the table shows emoji with the emoji font
+    bool showsEmoji() const;
+    // NerdCharSelect: font for emoji cells, or the table font if there is no emoji font
+    QFont emojiFont() const;
 
     /*! Returns Currently highlighted character. */
     uint chr();
@@ -95,71 +102,33 @@ class KCharSelectItemModel : public QAbstractTableModel
 {
     Q_OBJECT
 public:
-    KCharSelectItemModel(const QList<uint> &chars, const QFont &font, QObject *parent)
-        : QAbstractTableModel(parent)
-        , m_chars(chars)
-        , m_font(font)
-        , m_rawFont(QRawFont::fromFont(font))
-    {
-        if (!chars.isEmpty()) {
-            m_columns = chars.count();
-        } else {
-            m_columns = 1;
-        }
-    }
+    // NerdCharSelect: takes a layout, so groups can start on their own row under a header
+    KCharSelectItemModel(const BlockLayout &layout, const QFont &font, const QFont &emojiFont, QObject *parent);
 
     enum internalRoles {
-        CharacterRole = Qt::UserRole
+        CharacterRole = Qt::UserRole,
+        HeaderRole, // true for group header cells
     };
     int rowCount(const QModelIndex &parent = QModelIndex()) const override
     {
         if (parent.isValid()) {
             return 0;
         }
-        if (m_chars.count() % m_columns == 0) {
-            return m_chars.count() / m_columns;
-        } else {
-            return m_chars.count() / m_columns + 1;
-        }
+        return m_rows;
     }
     int columnCount(const QModelIndex & = QModelIndex()) const override
     {
         return m_columns;
     }
 
-    void setFont(const QFont &font)
-    {
-        beginResetModel();
-        m_font = font;
-        m_rawFont = QRawFont::fromFont(font);
-        endResetModel();
-    }
+    void setFont(const QFont &font, const QFont &emojiFont);
 
-    // NerdCharSelect: whether the selected font itself has a glyph for c.
+    // NerdCharSelect: whether the font used for c has a glyph for it.
     // QFontMetrics::inFontUcs4() also counts fallback fonts.
-    bool fontHasGlyph(uint c) const
-    {
-        return m_rawFont.isValid() ? m_rawFont.supportsCharacter(c) : QFontMetrics(m_font).inFontUcs4(c);
-    }
-    Qt::ItemFlags flags(const QModelIndex &index) const override
-    {
-        int pos = m_columns * (index.row()) + index.column();
-        if (pos >= m_chars.size() || index.row() < 0 || index.column() < 0) {
-            return Qt::ItemIsDropEnabled;
-        }
-        return (Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsSelectable | Qt::ItemIsEnabled);
-    }
+    bool fontHasGlyph(uint c) const;
+    Qt::ItemFlags flags(const QModelIndex &index) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
-    QMimeData *mimeData(const QModelIndexList &indexes) const override
-    {
-        if (indexes.size() != 1) {
-            return nullptr;
-        }
-        QMimeData *mimeData = new QMimeData();
-        char32_t character = data(indexes[0], CharacterRole).toUInt();
-        mimeData->setText(QString::fromUcs4(&character, 1));
-        return mimeData;
-    }
+    QMimeData *mimeData(const QModelIndexList &indexes) const override;
     Qt::DropActions supportedDropActions() const override
     {
         return Qt::CopyAction;
@@ -174,14 +143,40 @@ public:
 
     QList<uint> chars() const
     {
-        return m_chars;
+        return m_layout.chars;
     }
+    bool showsEmoji() const
+    {
+        return m_layout.emoji;
+    }
+    // Rows holding a group header, which spans all columns
+    QList<int> headerRows() const
+    {
+        return m_headerRows;
+    }
+    QModelIndex indexOfChar(uint c) const;
 
 private:
-    QList<uint> m_chars;
+    void updateCells();
+    bool usesEmojiFont(uint c) const;
+    // NerdCharSelect: names at c in the selected font's Nerd Fonts version, if they
+    // differ from the current ones; empty otherwise
+    QStringList outdatedNames(uint c) const;
+
+    BlockLayout m_layout;
     QFont m_font;
     QRawFont m_rawFont;
-    int m_columns;
+    QFont m_emojiFont;
+    int m_columns = 1;
+    int m_rows = 0;
+    // NerdCharSelect: what each cell (row * columns + column) shows: an index into
+    // m_layout.chars, -1 for nothing, or -2 - g for the header of group g
+    QList<int> m_cells;
+    QList<int> m_cellOfChar;
+    QList<int> m_headerRows;
+    mutable QHash<uint, bool> m_emojiSupported;
+    int m_fontRelease = -1; // NerdCharSelect: Nerd Fonts release the font was made with, if older than the data
+    mutable QHash<uint, QStringList> m_outdated;
 
 Q_SIGNALS:
     void showCharRequested(uint c);

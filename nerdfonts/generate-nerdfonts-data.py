@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Convert Nerd Fonts' glyphnames.json into a C++ include for NerdFontsData.
 
-Usage: generate-nerdfonts-data.py <glyphnames.json> <i_material.sh> <output.inc>
+Usage: generate-nerdfonts-data.py <glyphnames.json> <i_material.sh> <history.tsv> <output.inc>
 
 The output defines, inside namespace NerdCharSelect::NerdFontsGenerated:
   kVersion  - Nerd Fonts release the data comes from
@@ -15,6 +15,12 @@ The output defines, inside namespace NerdCharSelect::NerdFontsGenerated:
               {old code point, offset into kNames, replacement code point or 0},
               sorted by old code point. The replacement is the nf-md-* glyph
               with the same name, if there is one.
+  kReleases - releases covered by history.tsv, oldest first: {version, date}
+  kPrefixSets - {name prefix, set display name} for every prefix in the
+              history, including removed sets
+  kHistory  - {code point, offset into kNames, first release, last release}:
+              a name at a code point in releases first..last (indexes into
+              kReleases), sorted by code point, then first release
 """
 
 import json
@@ -43,6 +49,11 @@ SET_NAMES = {
     "weather": "Weather Icons",
 }
 
+# Prefixes only found in older releases (history.tsv)
+REMOVED_SET_NAMES = {
+    "mdi": "Material Design Icons (legacy nf-mdi)",
+}
+
 
 def cpp_string(s):
     # Names are restricted to [a-z0-9_-] (checked below), so no escaping is needed
@@ -60,8 +71,34 @@ def read_legacy(path):
     return [(ord(char), "mdi-" + name) for char, name in entries]
 
 
+def read_history(path, version, current):
+    releases, rows = [], []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            fields = line.rstrip("\n").split("\t")
+            if fields[0] == "release" and len(fields) == 3:
+                releases.append((fields[1].lstrip("v"), fields[2]))
+            elif fields[0] == "glyph" and len(fields) == 5:
+                rows.append((fields[1], int(fields[2], 16), fields[3].lstrip("v"), fields[4].lstrip("v")))
+            else:
+                sys.exit(f"{path}: unexpected line {line!r}")
+    index = {v: i for i, (v, _) in enumerate(releases)}
+    if not releases or releases[-1][0] != version:
+        sys.exit(f"{path}: newest release is not {version}; run nerdfonts/update-history.py v{version}")
+    history = [(code, name, index[first], index[last]) for name, code, first, last in rows]
+    latest = {(name, code) for code, name, _, last in history if last == len(releases) - 1}
+    if latest != {(name, code) for name, code in current.items()}:
+        sys.exit(f"{path}: newest release doesn't match glyphnames.json")
+    if len(releases) > 0xFF:
+        sys.exit(f"{path}: too many releases for HistoryEntry")
+    history.sort(key=lambda h: (h[0], h[2], h[1]))
+    return releases, history
+
+
 def main(argv):
-    if len(argv) != 4:
+    if len(argv) != 5:
         sys.exit(__doc__)
     with open(argv[1], encoding="utf-8") as f:
         data = json.load(f)
@@ -107,16 +144,25 @@ def main(argv):
     current = {key: code for code, key, _ in glyphs}
     legacy = sorted(read_legacy(argv[2]))
     legacy_offsets = []
+    releases, history = read_history(argv[3], version, current)
+    name_offsets = {}
 
     out.append("static constexpr char kNames[] =")
+    def intern(key):
+        nonlocal offset
+        if key not in name_offsets:
+            if not all(c.isascii() and (c.isalnum() or c in "-_") for c in key):
+                sys.exit(f"unexpected glyph name {key!r}")
+            name_offsets[key] = offset
+            offset += len(key) + 1
+            out.append("    " + cpp_string(key))
+        return name_offsets[key]
+
     for _, key, _ in glyphs:
-        offsets.append(offset)
-        offset += len(key) + 1
-        out.append("    " + cpp_string(key))
+        offsets.append(intern(key))
     for _, key in legacy:
-        legacy_offsets.append(offset)
-        offset += len(key) + 1
-        out.append("    " + cpp_string(key))
+        legacy_offsets.append(intern(key))
+    history_offsets = [intern(name) for _, name, _, _ in history]
     out.append("    ;")
     out.append("")
     out.append("static constexpr GlyphEntry kGlyphs[] = {")
@@ -129,10 +175,29 @@ def main(argv):
         replacement = current.get("md-" + key[len("mdi-"):], 0)
         out.append(f"    {{0x{code:X}, {name_offset}, 0x{replacement:X}}},")
     out.append("};")
+    out.append("")
+    out.append("static constexpr Release kReleases[] = {")
+    out.extend(f'    {{"{v}", "{d}"}},' for v, d in releases)
+    out.append("};")
+    out.append("")
+    prefixes = sorted({name.split("-", 1)[0] for _, name, _, _ in history})
+    out.append("static constexpr PrefixSet kPrefixSets[] = {")
+    for prefix in prefixes:
+        set_name = SET_NAMES.get(prefix) or REMOVED_SET_NAMES.get(prefix)
+        if set_name is None:
+            set_name = prefix.capitalize()
+            print(f"warning: no display name for Nerd Fonts prefix {prefix!r}, using {set_name!r}", file=sys.stderr)
+        out.append(f'    {{"{prefix}", "{set_name}"}},')
+    out.append("};")
+    out.append("")
+    out.append("static constexpr HistoryEntry kHistory[] = {")
+    for (code, _, first, last), name_offset in zip(history, history_offsets):
+        out.append(f"    {{0x{code:X}, {name_offset}, {first}, {last}}},")
+    out.append("};")
     out.append("} // namespace NerdCharSelect::NerdFontsGenerated")
     out.append("")
 
-    with open(argv[3], "w", encoding="utf-8") as f:
+    with open(argv[4], "w", encoding="utf-8") as f:
         f.write("\n".join(out))
 
 

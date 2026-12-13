@@ -15,6 +15,11 @@
       Private Use Area by their Nerd Fonts names and icon sets.
     </p>
     <p>
+      It also browses emoji, including skin tone, flag and ZWJ sequences, in your color
+      emoji font, and shows which Unicode, emoji and Nerd Fonts version added each
+      character, including where Nerd Fonts glyphs moved between releases.
+    </p>
+    <p>
       NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts project.
     </p>
   </description>
