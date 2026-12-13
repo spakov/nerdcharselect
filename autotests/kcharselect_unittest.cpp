@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QTest>
+#include <QTreeView>
 
 using NerdCharSelect::KCharSelect;
 
@@ -31,16 +32,20 @@ private Q_SLOTS:
     void changeBlock()
     {
         KCharSelect selector(nullptr, nullptr);
-        QComboBox *blockCombo = selector.findChild<QComboBox *>(QStringLiteral("blockCombo"));
-        QVERIFY(blockCombo);
-        blockCombo->setCurrentIndex(1);
+        // NerdCharSelect: blocks are chosen in the sidebar
+        auto *tree = selector.findChild<QTreeView *>(QStringLiteral("sidebarTree"));
+        QVERIFY(tree);
+        const QModelIndexList matches =
+            tree->model()->match(tree->model()->index(0, 0), Qt::DisplayRole, QStringLiteral("Latin-1 Supplement"), 1, Qt::MatchExactly | Qt::MatchRecursive);
+        QCOMPARE(matches.size(), 1);
+        tree->setCurrentIndex(matches.first());
         QCOMPARE(selector.currentCodePoint(), 128);
     }
 
     void search2Chars()
     {
         KCharSelect selector(nullptr, nullptr);
-        QLineEdit *searchLineEdit = selector.findChild<QLineEdit *>();
+        QLineEdit *searchLineEdit = selector.findChild<QLineEdit *>(QStringLiteral("searchLine"));
         QVERIFY(searchLineEdit);
         searchLineEdit->setText(QStringLiteral("pi"));
         Q_EMIT searchLineEdit->returnPressed();

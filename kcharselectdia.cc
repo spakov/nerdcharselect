@@ -19,6 +19,7 @@ using namespace Qt::Literals::StringLiterals;
 #include <QGridLayout>
 #include <QIcon>
 #include <QMenu>
+#include <QSplitter>
 #include <QTextBrowser>
 #include <QTextDocumentFragment>
 
@@ -154,6 +155,17 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     connect(charSelect, &KCharSelect::codePointSelected, this, qOverload<char32_t>(&KCharSelectDia::add));
 
     connect(charSelect, &KCharSelect::currentFontChanged, this, &KCharSelectDia::fontSelected);
+
+    // NerdCharSelect: restore the sidebar and the pane sizes
+    if (auto *splitter = charSelect->findChild<QSplitter *>(u"splitter"_s)) {
+        const QByteArray state = gr.readEntry("splitter", QByteArray());
+        if (state.isEmpty() || !splitter->restoreState(state)) {
+            splitter->setSizes({240, 600, 400});
+        }
+    }
+    if (QAction *showSidebar = actionCollection()->action(u"show_sidebar"_s)) {
+        showSidebar->setChecked(gr.readEntry("sidebar", true));
+    }
     grid->addWidget(charSelect, 1, 0, 1, 4);
 
     // NerdCharSelect: Nerd Fonts glyphs need a Nerd Font to be visible
@@ -293,6 +305,12 @@ void KCharSelectDia::closeEvent(QCloseEvent *event)
         gr.deleteEntry("emoji");
     }
     gr.writeEntry("rtl", _rtl);
+    if (auto *splitter = charSelect->findChild<QSplitter *>(u"splitter"_s)) {
+        gr.writeEntry("splitter", splitter->saveState());
+    }
+    if (QAction *showSidebar = actionCollection()->action(u"show_sidebar"_s)) {
+        gr.writeEntry("sidebar", showSidebar->isChecked());
+    }
 
     KXmlGuiWindow::closeEvent(event);
 }

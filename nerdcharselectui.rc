@@ -1,5 +1,5 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="nerdcharselect" version="5">
+<gui name="nerdcharselect" version="6">
 <MenuBar>
   <Menu name="edit"><text>&amp;Edit</text>
     <Action name="copy_clip"/>
@@ -12,6 +12,9 @@
     <Separator/>
     <Action name="flip"/>
     <Action name="rtl"/>
+  </Menu>
+  <Menu name="view"><text>&amp;View</text>
+    <Action name="show_sidebar"/>
   </Menu>
   <Menu name="settings"><text>&amp;Settings</text>
     <Action name="colorscheme_menu"/>
