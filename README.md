@@ -13,8 +13,14 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
 
 ## Features
 
-- A "Nerd Fonts" section with one block per icon set, next to normal Unicode browsing
-- Search by Nerd Fonts class name or set name (`github`, `nf-md-github`, `pomicons`)
+- A sidebar, like System Settings', with Nerd Fonts (one entry per icon set),
+  Emoji, Unicode and Versions, and how many characters each holds. Selecting a
+  section shows all its blocks, each under a header. View → Show Sidebar (F9) hides it.
+- One search field at the top of the sidebar: typing filters the sidebar
+  (`devicons`, `emoji 17`, `cyrillic`) and searches characters, listed under
+  "Characters matching …". Search by Nerd Fonts class name or set name
+  (`github`, `nf-md-github`, `pomicons`), Unicode name, code point, emoji name or
+  keyword, or paste a character or emoji
 - Info panel with every class name for a glyph, and identification of legacy
   `nf-mdi-*` glyphs removed in Nerd Fonts 3.0, with links to their replacements
 - Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape

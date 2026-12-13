@@ -7,11 +7,23 @@
 #include "kcharselect.h"
 #include "kcharselectdata_p.h"
 
-#include <QComboBox>
+#include <QAction>
 #include <QLineEdit>
 #include <QTest>
+#include <QTreeView>
 
 using namespace NerdCharSelect;
+
+// NerdCharSelect: the names from the sidebar's top level down to its current node
+static QStringList sidebarPath(const KCharSelect &selector)
+{
+    const auto *tree = selector.findChild<QTreeView *>(QStringLiteral("sidebarTree"));
+    QStringList path;
+    for (QModelIndex index = tree->currentIndex().siblingAtColumn(0); index.isValid(); index = index.parent()) {
+        path.prepend(index.data().toString());
+    }
+    return path;
+}
 
 // Expected values are taken from the pinned Unicode 18.0, Emoji 18.0 and CLDR 49 files
 class EmojiDataTest : public QObject
@@ -222,18 +234,66 @@ private Q_SLOTS:
         const uint wave = EmojiData::id(EmojiData::indexOfText(s({0x1F44B, 0x1F3FB})));
         selector.setCurrentCodePoint(wave);
         QCOMPARE(selector.currentCodePoint(), wave);
-        QCOMPARE(selector.findChild<QComboBox *>(QStringLiteral("sectionCombo"))->currentText(), QStringLiteral("Emoji"));
-        QCOMPARE(selector.findChild<QComboBox *>(QStringLiteral("blockCombo"))->currentText(), QStringLiteral("People & Body"));
+        QCOMPARE(sidebarPath(selector), (QStringList{QStringLiteral("Emoji"), QStringLiteral("People & Body")}));
         QVERIFY(selector.displayedCodePoints().contains(wave));
 
         // Search for a pasted sequence
-        QLineEdit *searchLineEdit = selector.findChild<QLineEdit *>();
+        QLineEdit *searchLineEdit = selector.findChild<QLineEdit *>(QStringLiteral("searchLine"));
         searchLineEdit->setText(s({0x1F44B, 0x1F3FB}));
         Q_EMIT searchLineEdit->returnPressed();
         QCOMPARE(selector.displayedCodePoints().first(), wave);
         QCOMPARE(selector.currentCodePoint(), wave);
         searchLineEdit->clear();
         QCOMPARE(selector.currentCodePoint(), wave);
+    }
+
+    void sidebar()
+    {
+        KCharSelect selector(nullptr, nullptr);
+        selector.setAllPlanesEnabled(true);
+        auto *tree = selector.findChild<QTreeView *>(QStringLiteral("sidebarTree"));
+        QAbstractItemModel *model = tree->model();
+        auto find = [model](const QString &name) {
+            const QModelIndexList matches = model->match(model->index(0, 0), Qt::DisplayRole, name, 1, Qt::MatchExactly | Qt::MatchRecursive);
+            return matches.isEmpty() ? QModelIndex() : matches.first();
+        };
+        QStringList top;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            top.append(model->index(row, 0).data().toString());
+        }
+        QCOMPARE(top, (QStringList{QStringLiteral("Nerd Fonts"), QStringLiteral("Emoji"), QStringLiteral("Unicode"), QStringLiteral("Versions")}));
+
+        // A section shows all its blocks, each under a header
+        tree->setCurrentIndex(find(QStringLiteral("Emoji")));
+        QCOMPARE(selector.displayedCodePoints().size(), EmojiData::count());
+        QCOMPARE(selector.currentCodePoint(), 0x1F600u);
+        // Counts in the second column
+        QCOMPARE(find(QStringLiteral("Emoji")).siblingAtColumn(1).data().toString(), QLocale().toString(EmojiData::count()));
+
+        // "Versions" opens its first child
+        tree->setCurrentIndex(find(QStringLiteral("Versions")));
+        QCOMPARE(sidebarPath(selector), (QStringList{QStringLiteral("Versions"), QStringLiteral("Unicode Versions")}));
+
+        // The search field filters the tree and offers a character search
+        auto *search = selector.findChild<QLineEdit *>(QStringLiteral("searchLine"));
+        search->setText(QStringLiteral("emoji 18"));
+        QVERIFY(find(QStringLiteral("Emoji 18.0")).isValid());
+        QVERIFY(!find(QStringLiteral("Emoji 17.0")).isValid());
+        QVERIFY(!find(QStringLiteral("Devicons")).isValid());
+        QCOMPARE(model->index(0, 0).data().toString(), QStringLiteral("Characters matching “emoji 18”"));
+        tree->setCurrentIndex(find(QStringLiteral("Emoji 18.0")));
+        QVERIFY(selector.displayedCodePoints().contains(0x1FAEB));
+        search->clear();
+        QVERIFY(find(QStringLiteral("Devicons")).isValid());
+        QCOMPARE(sidebarPath(selector), (QStringList{QStringLiteral("Versions"), QStringLiteral("Emoji Versions"), QStringLiteral("Emoji 18.0")}));
+        QVERIFY(selector.displayedCodePoints().contains(0x1FAEB));
+
+        // F9 hides the sidebar
+        auto *sidebar = selector.findChild<QWidget *>(QStringLiteral("sidebar"));
+        auto *toggle = selector.findChild<QAction *>(QStringLiteral("show_sidebar"));
+        QVERIFY(toggle && toggle->isChecked());
+        toggle->setChecked(false);
+        QVERIFY(sidebar->isHidden());
     }
 };
 

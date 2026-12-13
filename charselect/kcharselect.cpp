@@ -25,6 +25,10 @@
 #include <QGlyphRun>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QPersistentModelIndex>
+#include <QSortFilterProxyModel>
+#include <QStandardItemModel>
+#include <QTreeView>
 #include <QRegularExpression>
 #include <QSplitter>
 #include <QTextBrowser>
@@ -155,7 +159,7 @@ public:
         uint c;
         bool fromSearch;
         QString searchString;
-        int block = -1; // NerdCharSelect: the block it was shown in, such as an emoji group
+        QPersistentModelIndex node; // NerdCharSelect: the sidebar node it was shown in
     };
 
     enum {
@@ -174,8 +178,16 @@ public:
     QLineEdit *searchLine = nullptr;
     QFontComboBox *fontCombo = nullptr;
     QSpinBox *fontSizeSpinBox = nullptr;
-    QComboBox *sectionCombo = nullptr;
-    QComboBox *blockCombo = nullptr;
+    // NerdCharSelect: a sidebar (search field above a tree) replaces the section and block combos
+    QWidget *sidebar = nullptr;
+    QTreeView *sidebarTree = nullptr;
+    QStandardItemModel *sidebarModel = nullptr;
+    QSortFilterProxyModel *sidebarFilter = nullptr;
+    QStandardItem *searchItem = nullptr; // "Characters matching …", while there is search text
+    QHash<int, QStandardItem *> blockItems;
+    QPersistentModelIndex currentNode; // source index of the node shown in the table
+    bool syncingSidebar = false; // ignore the tree's selection changes we cause ourselves
+    QAction *showSidebarAction = nullptr;
     KCharSelectTable *charTable = nullptr;
     QTextBrowser *detailBrowser = nullptr;
 
@@ -197,12 +209,19 @@ public:
     void charSelected(uint c);
     void updateCurrentChar(uint c);
     void slotUpdateUnicode(uint c);
-    void sectionSelected(int index);
-    void blockSelected(int index);
     void searchEditChanged();
     void search();
     void linkClicked(QUrl url);
-    void showBlock(int block); // NerdCharSelect
+    // NerdCharSelect: the sidebar
+    void buildSidebar();
+    void nodeActivated(const QModelIndex &proxyIndex);
+    void showNode(QStandardItem *item);
+    void selectNode(QStandardItem *item); // make it current in the tree, which shows it
+    void syncTreeToCurrentNode(); // select currentNode in the tree without showing it again
+    void showBlock(int block);
+    void runSearch(); // select the search node, or search again if it is selected
+    BlockLayout layoutForNode(QStandardItem *item);
+    int nodeCount(QStandardItem *item);
 };
 
 } // namespace NerdCharSelect
@@ -533,44 +552,142 @@ void attachToActionParent(QAction *action, QObject *actionParent, const QList<QK
     }
 }
 
+// NerdCharSelect: sidebar node data
+namespace
+{
+enum SidebarRole {
+    NodeKindRole = Qt::UserRole + 1,
+    NodeArgRole,
+};
+
+enum class NodeKind {
+    Search, // "Characters matching …"
+    AllUnicode, // every Unicode block, with block headers
+    Section, // the blocks of a section, with block headers
+    Block,
+    FirstChild, // shows its first child (Versions)
+};
+
+// Always keeps the search node; otherwise filters by name, keeping the parents of
+// matches and the children of matching parents
+class SidebarFilter : public QSortFilterProxyModel
+{
+public:
+    using QSortFilterProxyModel::QSortFilterProxyModel;
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex &parent) const override
+    {
+        const QModelIndex index = sourceModel()->index(row, 0, parent);
+        if (index.data(NodeKindRole).toInt() == int(NodeKind::Search)) {
+            return true;
+        }
+        return QSortFilterProxyModel::filterAcceptsRow(row, parent);
+    }
+};
+
+// Counts are computed when a row is first shown: some version blocks take a moment
+class SidebarModel : public QStandardItemModel
+{
+public:
+    using QStandardItemModel::QStandardItemModel;
+    std::function<int(QStandardItem *)> count;
+
+    void clearCounts()
+    {
+        m_counts.clear();
+    }
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (index.column() == 1 && (role == Qt::DisplayRole || role == Qt::ForegroundRole || role == Qt::TextAlignmentRole)) {
+            QStandardItem *nameItem = itemFromIndex(index.siblingAtColumn(0));
+            if (role == Qt::ForegroundRole) {
+                return QVariant(qApp->palette().color(QPalette::PlaceholderText));
+            }
+            if (role == Qt::TextAlignmentRole) {
+                return QVariant(Qt::AlignTrailing | Qt::AlignVCenter);
+            }
+            auto it = m_counts.constFind(nameItem);
+            if (it == m_counts.constEnd()) {
+                it = m_counts.insert(nameItem, count ? count(nameItem) : -1);
+            }
+            return it.value() >= 0 ? QVariant(QLocale().toString(it.value())) : QVariant();
+        }
+        return QStandardItemModel::data(index, role);
+    }
+
+private:
+    mutable QHash<QStandardItem *, int> m_counts;
+};
+} // namespace
+
 void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
 {
     d->actionParent = actionParent;
 
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(0, 0, 0, 0);
-    if (SearchLine & controls) {
-        QHBoxLayout *searchLayout = new QHBoxLayout();
-        mainLayout->addLayout(searchLayout);
-        d->searchLine = new QLineEdit(this);
-        searchLayout->addWidget(d->searchLine);
-        d->searchLine->setPlaceholderText(tr("Enter a search term or character…", "@info:placeholder"));
-        d->searchLine->setClearButtonEnabled(true);
-        d->searchLine->setToolTip(tr("Enter a search term or character here", "@info:tooltip"));
 
-        QAction *findAction = new QAction(this);
-        connect(findAction, &QAction::triggered, this, [this]() {
-            d->activateSearchLine();
-        });
-        findAction->setObjectName(QStringLiteral("edit_find"));
-        findAction->setText(tr("&Find…", "@action"));
-        findAction->setIcon(QIcon::fromTheme(QStringLiteral("edit-find")));
-        attachToActionParent(findAction, actionParent, QKeySequence::keyBindings(QKeySequence::Find));
+    // NerdCharSelect: the sidebar holds the search field and the tree of sections and blocks
+    d->sidebar = new QWidget(this);
+    d->sidebar->setObjectName(QStringLiteral("sidebar"));
+    QVBoxLayout *sidebarLayout = new QVBoxLayout(d->sidebar);
+    sidebarLayout->setContentsMargins(0, 0, 0, 0);
 
-        connect(d->searchLine, &QLineEdit::textChanged, this, [this]() {
-            d->searchEditChanged();
-        });
-        connect(d->searchLine, &QLineEdit::returnPressed, this, [this]() {
-            d->search();
-        });
-    }
+    d->searchLine = new QLineEdit(d->sidebar);
+    d->searchLine->setObjectName(QStringLiteral("searchLine"));
+    sidebarLayout->addWidget(d->searchLine);
+    d->searchLine->setPlaceholderText(tr("Search…", "@info:placeholder"));
+    d->searchLine->setClearButtonEnabled(true);
+    d->searchLine->setToolTip(tr("Filter the list, or search for characters by name, code point or the character itself", "@info:tooltip"));
 
-    if ((SearchLine & controls) && ((FontCombo & controls) || (FontSize & controls) || (BlockCombos & controls))) {
-        QFrame *line = new QFrame(this);
-        line->setFrameShape(QFrame::HLine);
-        line->setFrameShadow(QFrame::Sunken);
-        mainLayout->addWidget(line);
-    }
+    QAction *findAction = new QAction(this);
+    connect(findAction, &QAction::triggered, this, [this]() {
+        d->activateSearchLine();
+    });
+    findAction->setObjectName(QStringLiteral("edit_find"));
+    findAction->setText(tr("&Find…", "@action"));
+    findAction->setIcon(QIcon::fromTheme(QStringLiteral("edit-find")));
+    attachToActionParent(findAction, actionParent, QKeySequence::keyBindings(QKeySequence::Find));
+
+    connect(d->searchLine, &QLineEdit::textChanged, this, [this]() {
+        d->searchEditChanged();
+    });
+    connect(d->searchLine, &QLineEdit::returnPressed, this, [this]() {
+        d->runSearch();
+    });
+
+    d->sidebarModel = new SidebarModel(this);
+    d->sidebarFilter = new SidebarFilter(this);
+    d->sidebarFilter->setSourceModel(d->sidebarModel);
+    d->sidebarFilter->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    d->sidebarFilter->setRecursiveFilteringEnabled(true);
+    d->sidebarFilter->setAutoAcceptChildRows(true);
+    d->sidebarFilter->setFilterKeyColumn(0);
+
+    d->sidebarTree = new QTreeView(d->sidebar);
+    d->sidebarTree->setObjectName(QStringLiteral("sidebarTree"));
+    d->sidebarTree->setModel(d->sidebarFilter);
+    d->sidebarTree->setHeaderHidden(true);
+    d->sidebarTree->setUniformRowHeights(true);
+    d->sidebarTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    d->sidebarTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    d->sidebarTree->header()->setStretchLastSection(false);
+    sidebarLayout->addWidget(d->sidebarTree, 1);
+    connect(d->sidebarTree->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
+        d->nodeActivated(current);
+    });
+
+    // NerdCharSelect: hide or show the sidebar, like Dolphin's panels
+    d->showSidebarAction = new QAction(this);
+    d->showSidebarAction->setObjectName(QStringLiteral("show_sidebar"));
+    d->showSidebarAction->setText(tr("Show &Sidebar", "@action:inmenu"));
+    d->showSidebarAction->setIcon(QIcon::fromTheme(QStringLiteral("sidebar-show-symbolic")));
+    d->showSidebarAction->setCheckable(true);
+    d->showSidebarAction->setChecked(true);
+    connect(d->showSidebarAction, &QAction::toggled, d->sidebar, &QWidget::setVisible);
+    attachToActionParent(d->showSidebarAction, actionParent, {QKeySequence(Qt::Key_F9)});
 
     QHBoxLayout *comboLayout = new QHBoxLayout();
 
@@ -615,26 +732,7 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
         d->forward();
     });
 
-    d->sectionCombo = new QComboBox(this);
-    d->sectionCombo->setObjectName(QStringLiteral("sectionCombo"));
-    d->sectionCombo->setToolTip(tr("Select a category", "@info:tooltip"));
-    comboLayout->addWidget(d->sectionCombo);
-    d->blockCombo = new QComboBox(this);
-    d->blockCombo->setObjectName(QStringLiteral("blockCombo"));
-    d->blockCombo->setToolTip(tr("Select a block to be displayed", "@info:tooltip"));
-    d->blockCombo->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-    comboLayout->addWidget(d->blockCombo, 1);
-    QStringList sectionList = s_data()->sectionList();
-    d->sectionCombo->addItems(sectionList);
-    d->blockCombo->setMinimumWidth(QFontMetrics(QWidget::font()).averageCharWidth() * 25);
-
-    connect(d->sectionCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
-        d->sectionSelected(index);
-    });
-
-    connect(d->blockCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
-        d->blockSelected(index);
-    });
+    comboLayout->addStretch(1);
 
     d->fontCombo = new QFontComboBox(this);
     comboLayout->addWidget(d->fontCombo);
@@ -656,7 +754,7 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
         d->fontSelected();
     });
 
-    if ((HistoryButtons & controls) || (FontCombo & controls) || (FontSize & controls) || (BlockCombos & controls)) {
+    if ((HistoryButtons & controls) || (FontCombo & controls) || (FontSize & controls)) {
         mainLayout->addLayout(comboLayout);
     }
     if (!(HistoryButtons & controls)) {
@@ -669,16 +767,26 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     if (!(FontSize & controls)) {
         d->fontSizeSpinBox->hide();
     }
+    if (!(SearchLine & controls)) {
+        d->searchLine->hide();
+    }
     if (!(BlockCombos & controls)) {
-        d->sectionCombo->hide();
-        d->blockCombo->hide();
+        d->sidebarTree->hide();
     }
 
     QSplitter *splitter = new QSplitter(this);
-    if ((CharacterTable & controls) || (DetailBrowser & controls)) {
+    splitter->setObjectName(QStringLiteral("splitter"));
+    if ((CharacterTable & controls) || (DetailBrowser & controls) || (SearchLine & controls) || (BlockCombos & controls)) {
         mainLayout->addWidget(splitter);
     } else {
         splitter->hide();
+    }
+    if ((SearchLine & controls) || (BlockCombos & controls)) {
+        splitter->addWidget(d->sidebar);
+    } else {
+        d->sidebar->hide();
+        d->showSidebarAction->setChecked(false);
+        d->showSidebarAction->setEnabled(false);
     }
     d->charTable = new KCharSelectTable(this, QFont());
     if (CharacterTable & controls) {
@@ -714,6 +822,11 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
         d->linkClicked(url);
     });
 
+    // The table gets the extra room
+    splitter->setStretchFactor(splitter->indexOf(d->charTable), 1);
+    splitter->setCollapsible(splitter->indexOf(d->charTable), false);
+    d->sidebar->setMinimumWidth(QFontMetrics(QWidget::font()).averageCharWidth() * 20);
+
     setFocusPolicy(Qt::StrongFocus);
     if (SearchLine & controls) {
         setFocusProxy(d->searchLine);
@@ -721,7 +834,8 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
         setFocusProxy(d->charTable);
     }
 
-    d->sectionSelected(1); // this will also call blockSelected(0)
+    d->buildSidebar();
+    d->showBlock(0); // Basic Latin
     setCurrentCodePoint(QChar::Null);
 
     d->historyEnabled = true;
@@ -743,7 +857,17 @@ void KCharSelect::setCurrentFont(const QFont &_font)
 
 void KCharSelect::setAllPlanesEnabled(bool all)
 {
+    if (d->allPlanesEnabled == all) {
+        return;
+    }
     d->allPlanesEnabled = all;
+    // NerdCharSelect: the sidebar leaves out blocks outside the BMP unless all planes are enabled
+    const uint c = d->charTable->chr();
+    const bool oldHistoryEnabled = d->historyEnabled;
+    d->historyEnabled = false;
+    d->buildSidebar();
+    setCurrentCodePoint(c);
+    d->historyEnabled = oldHistoryEnabled;
 }
 
 bool KCharSelect::allPlanesEnabled() const
@@ -808,12 +932,10 @@ void KCharSelect::setCurrentCodePoint(uint c)
     }
     bool oldHistoryEnabled = d->historyEnabled;
     d->historyEnabled = false;
-    int block = s_data()->preferredBlockIndex(c); // NerdCharSelect: open Nerd Fonts glyphs in their icon set
-    int section = s_data()->sectionIndex(block);
-    d->sectionCombo->setCurrentIndex(section);
-    int index = d->blockCombo->findData(block);
-    if (index != -1) {
-        d->blockCombo->setCurrentIndex(index);
+    // NerdCharSelect: stay in the shown section if it has c; otherwise open c's block,
+    // preferring its Nerd Fonts icon set or emoji group
+    if (d->searchMode || !d->charTable->displayedChars().contains(c)) {
+        d->showBlock(s_data()->preferredBlockIndex(c));
     }
     d->historyEnabled = oldHistoryEnabled;
     d->charTable->setChar(c);
@@ -845,7 +967,7 @@ void KCharSelectPrivate::historyAdd(uint c, bool fromSearch, const QString &sear
     item.c = c;
     item.fromSearch = fromSearch;
     item.searchString = searchString;
-    item.block = blockCombo->currentData().isValid() ? blockCombo->currentData().toInt() : -1;
+    item.node = currentNode;
     history.append(item);
 
     inHistory = history.count() - 1;
@@ -875,13 +997,11 @@ void KCharSelectPrivate::showFromHistory(int index)
         charTable->setChar(item.c);
     } else {
         searchLine->clear();
-        // NerdCharSelect: go back to the block it was in, if it is still there
-        if (item.block >= 0 && s_data()->blockContents(item.block).contains(item.c)) {
-            showBlock(item.block);
-            charTable->setChar(item.c);
-        } else {
-            q->setCurrentCodePoint(item.c);
+        // NerdCharSelect: go back to the sidebar node it was shown in
+        if (item.node.isValid()) {
+            selectNode(sidebarModel->itemFromIndex(item.node));
         }
+        q->setCurrentCodePoint(item.c);
     }
     historyEnabled = oldHistoryEnabled;
 }
@@ -932,21 +1052,6 @@ void KCharSelectPrivate::updateCurrentChar(uint c)
         Q_EMIT q->currentCharChanged(QChar(c));
     }
     Q_EMIT q->currentCodePointChanged(c);
-    if (searchMode || sectionCombo->currentIndex() == 0) {
-        // we are in search mode or all characters are shown. make the two comboboxes show the section & block for this character (only the blockCombo for the
-        // all characters mode).
-        //(when we are not in search mode nor in the all characters mode the current character always belongs to the current section & block.)
-        // NerdCharSelect: in search mode, show Nerd Fonts glyphs in their icon set
-        int block = searchMode ? s_data()->preferredBlockIndex(c) : s_data()->blockIndex(c);
-        if (searchMode) {
-            int section = s_data()->sectionIndex(block);
-            sectionCombo->setCurrentIndex(section);
-        }
-        int index = blockCombo->findData(block);
-        if (index != -1) {
-            blockCombo->setCurrentIndex(index);
-        }
-    }
 
     if (searchLine) {
         historyAdd(c, searchMode, searchLine->text());
@@ -1354,89 +1459,320 @@ QString KCharSelectPrivate::createLinks(QString s)
     return s;
 }
 
-void KCharSelectPrivate::sectionSelected(int index)
+void KCharSelectPrivate::buildSidebar()
 {
-    blockCombo->clear();
-    QList<uint> chars;
-    const QList<int> blocks = s_data()->sectionContents(index);
-    for (int block : blocks) {
-        if (!allPlanesEnabled) {
-            const QList<uint> contents = s_data()->blockContents(block);
-            if (!contents.isEmpty() && QChar::requiresSurrogates(contents.at(0))) {
-                continue;
+    syncingSidebar = true;
+    auto *model = static_cast<SidebarModel *>(sidebarModel);
+    model->clear();
+    model->clearCounts();
+    model->count = [this](QStandardItem *item) {
+        return nodeCount(item);
+    };
+    sidebarModel->setColumnCount(2);
+    blockItems.clear();
+    searchItem = nullptr;
+    currentNode = QPersistentModelIndex();
+
+    auto node = [](const QString &name, NodeKind kind, int arg, const QString &icon = QString()) {
+        auto *item = new QStandardItem(name);
+        item->setData(int(kind), NodeKindRole);
+        item->setData(arg, NodeArgRole);
+        item->setEditable(false);
+        if (!icon.isEmpty()) {
+            item->setIcon(QIcon::fromTheme(icon));
+        }
+        return item;
+    };
+    auto append = [](QStandardItem *parent, QStandardItem *child) {
+        auto *count = new QStandardItem();
+        count->setEditable(false);
+        count->setSelectable(true);
+        parent->appendRow({child, count});
+    };
+    auto addBlocks = [&](QStandardItem *parent, int section) {
+        const QList<int> blocks = s_data()->sectionContents(section);
+        for (int block : blocks) {
+            if (!allPlanesEnabled) {
+                const QList<uint> contents = s_data()->blockContents(block);
+                if (contents.isEmpty() || QChar::requiresSurrogates(contents.at(0))) {
+                    continue;
+                }
             }
+            QStandardItem *item = node(s_data()->blockName(block), NodeKind::Block, block);
+            blockItems.insert(block, item);
+            append(parent, item);
         }
-        blockCombo->addItem(s_data()->blockName(block), QVariant(block));
-        if (index == 0) {
-            chars << s_data()->blockContents(block);
+    };
+    using Extra = KCharSelectData::ExtraSection;
+    QStandardItem *root = sidebarModel->invisibleRootItem();
+
+    // Nerd Fonts and emoji are mostly outside the BMP
+    if (allPlanesEnabled) {
+        QStandardItem *nerdFonts =
+            node(tr("Nerd Fonts", "sidebar"), NodeKind::Section, s_data()->sectionIndex(Extra::NerdFonts), QStringLiteral("preferences-desktop-font"));
+        append(root, nerdFonts);
+        addBlocks(nerdFonts, s_data()->sectionIndex(Extra::NerdFonts));
+        QStandardItem *emoji = node(tr("Emoji", "sidebar"), NodeKind::Section, s_data()->sectionIndex(Extra::Emoji), QStringLiteral("face-smile"));
+        append(root, emoji);
+        addBlocks(emoji, s_data()->sectionIndex(Extra::Emoji));
+    }
+
+    QStandardItem *unicode = node(tr("Unicode", "sidebar"), NodeKind::AllUnicode, 0, QStringLiteral("character-set"));
+    append(root, unicode);
+    const QStringList sections = s_data()->sectionList();
+    for (int section = 1; section < s_data()->sectionIndex(Extra::NerdFonts); ++section) {
+        QStandardItem *item = node(sections.at(section), NodeKind::Section, section);
+        append(unicode, item);
+        addBlocks(item, section);
+        if (!item->hasChildren()) {
+            unicode->removeRow(item->row());
         }
     }
-    if (index == 0) {
-        charTable->setContents(chars);
-        updateCurrentChar(charTable->chr());
-    } else {
-        blockCombo->setCurrentIndex(0);
+
+    if (allPlanesEnabled) {
+        QStandardItem *versions = node(tr("Versions", "sidebar"), NodeKind::FirstChild, 0, QStringLiteral("view-history"));
+        append(root, versions);
+        for (Extra extra : {Extra::UnicodeVersions, Extra::EmojiVersions, Extra::NerdFontsReleases}) {
+            const int section = s_data()->sectionIndex(extra);
+            QStandardItem *item = node(sections.at(section), NodeKind::Section, section);
+            append(versions, item);
+            addBlocks(item, section);
+        }
     }
+
+    // Names take the room the counts leave (the columns exist only now)
+    sidebarTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    sidebarTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    syncingSidebar = false;
 }
 
-void KCharSelectPrivate::blockSelected(int index)
+int KCharSelectPrivate::nodeCount(QStandardItem *item)
 {
-    if (index == -1) {
-        // the combo box has been cleared and is about to be filled again (because the section has changed)
+    switch (NodeKind(item->data(NodeKindRole).toInt())) {
+    case NodeKind::Block:
+        return s_data()->blockContents(item->data(NodeArgRole).toInt()).size();
+    case NodeKind::Section:
+    case NodeKind::AllUnicode: {
+        int count = 0;
+        for (int row = 0; row < item->rowCount(); ++row) {
+            count += nodeCount(item->child(row));
+        }
+        return count;
+    }
+    case NodeKind::Search:
+    case NodeKind::FirstChild:
+        break;
+    }
+    return -1;
+}
+
+BlockLayout KCharSelectPrivate::layoutForNode(QStandardItem *item)
+{
+    const auto kind = NodeKind(item->data(NodeKindRole).toInt());
+    BlockLayout layout;
+    if (kind == NodeKind::Block) {
+        layout = s_data()->blockLayout(item->data(NodeArgRole).toInt());
+    } else if (kind == NodeKind::Section || kind == NodeKind::AllUnicode) {
+        // Every block below, each under a header with its name. A block's own groups,
+        // such as emoji subgroups, become "Block › group".
+        bool allEmoji = item->hasChildren();
+        std::function<void(QStandardItem *)> add = [&](QStandardItem *parent) {
+            for (int row = 0; row < parent->rowCount(); ++row) {
+                QStandardItem *child = parent->child(row);
+                if (child->hasChildren()) {
+                    add(child);
+                    continue;
+                }
+                const BlockLayout part = s_data()->blockLayout(child->data(NodeArgRole).toInt());
+                if (part.chars.isEmpty()) {
+                    continue;
+                }
+                allEmoji = allEmoji && part.emoji;
+                const int offset = layout.chars.size();
+                if (part.groups.isEmpty() || part.groups.first().start != 0) {
+                    layout.groups.append({offset, child->text()});
+                }
+                for (const BlockLayout::Group &group : part.groups) {
+                    layout.groups.append({offset + group.start, child->text() + QStringLiteral(" › ") + group.label});
+                }
+                layout.chars += part.chars;
+            }
+        };
+        add(item);
+        layout.emoji = allEmoji;
+    }
+    if (!allPlanesEnabled) {
+        // Drop characters outside the BMP, moving group starts along
+        BlockLayout bmp;
+        bmp.emoji = layout.emoji;
+        int group = 0;
+        for (int i = 0; i < layout.chars.size(); ++i) {
+            while (group < layout.groups.size() && layout.groups.at(group).start <= i) {
+                bmp.groups.append({int(bmp.chars.size()), layout.groups.at(group).label});
+                ++group;
+            }
+            if (!QChar::requiresSurrogates(layout.chars.at(i))) {
+                bmp.chars.append(layout.chars.at(i));
+            }
+        }
+        layout = bmp;
+    }
+    return layout;
+}
+
+void KCharSelectPrivate::nodeActivated(const QModelIndex &proxyIndex)
+{
+    if (syncingSidebar || !proxyIndex.isValid()) {
         return;
     }
-    if (searchMode) {
-        // we are in search mode, so don't fill the table with this block.
+    QStandardItem *item = sidebarModel->itemFromIndex(sidebarFilter->mapToSource(proxyIndex.siblingAtColumn(0)));
+    if (!item) {
         return;
     }
-    int block = blockCombo->itemData(index).toInt();
-    if (sectionCombo->currentIndex() == 0 && block == s_data()->blockIndex(charTable->chr())) {
-        // the selected block already contains the selected character
+    if (item == searchItem) {
+        currentNode = item->index();
+        search();
         return;
     }
-    // NerdCharSelect: extra blocks have group headers and may show emoji
-    const BlockLayout layout = s_data()->blockLayout(block);
-    if (sectionCombo->currentIndex() > 0) {
-        charTable->setContents(layout);
+    if (NodeKind(item->data(NodeKindRole).toInt()) == NodeKind::FirstChild) {
+        if (item->hasChildren()) {
+            selectNode(item->child(0));
+        }
+        return;
     }
+    if (QPersistentModelIndex(item->index()) == currentNode && !searchMode) {
+        return;
+    }
+    showNode(item);
+}
+
+void KCharSelectPrivate::showNode(QStandardItem *item)
+{
+    searchMode = false;
+    currentNode = item->index();
+    const BlockLayout layout = layoutForNode(item);
+    charTable->setContents(layout);
     Q_EMIT q->displayedCharsChanged();
     if (!layout.chars.isEmpty()) {
         charTable->setChar(layout.chars.first());
     }
 }
 
+void KCharSelectPrivate::selectNode(QStandardItem *item)
+{
+    if (!item) {
+        return;
+    }
+    QModelIndex proxyIndex = sidebarFilter->mapFromSource(item->index());
+    if (!proxyIndex.isValid()) {
+        // Filtered out by the search text: show it anyway, and keep the tree as it is
+        showNode(item);
+        syncTreeToCurrentNode();
+        return;
+    }
+    for (QModelIndex parent = proxyIndex.parent(); parent.isValid(); parent = parent.parent()) {
+        sidebarTree->expand(parent);
+    }
+    if (sidebarTree->currentIndex() == proxyIndex) {
+        nodeActivated(proxyIndex); // shows it again, e.g. after a search
+    } else {
+        sidebarTree->setCurrentIndex(proxyIndex);
+    }
+    sidebarTree->scrollTo(proxyIndex);
+}
+
+void KCharSelectPrivate::syncTreeToCurrentNode()
+{
+    syncingSidebar = true;
+    const QModelIndex proxyIndex = currentNode.isValid() ? sidebarFilter->mapFromSource(currentNode) : QModelIndex();
+    if (proxyIndex.isValid()) {
+        for (QModelIndex parent = proxyIndex.parent(); parent.isValid(); parent = parent.parent()) {
+            sidebarTree->expand(parent);
+        }
+        sidebarTree->setCurrentIndex(proxyIndex);
+        sidebarTree->scrollTo(proxyIndex);
+    } else {
+        sidebarTree->selectionModel()->clear();
+    }
+    syncingSidebar = false;
+}
+
 void KCharSelectPrivate::showBlock(int block)
 {
-    const int section = s_data()->sectionIndex(block);
-    sectionCombo->setCurrentIndex(section);
-    const int index = blockCombo->findData(block);
-    if (index != -1) {
-        blockCombo->setCurrentIndex(index);
+    QStandardItem *item = blockItems.value(block);
+    if (!item) {
+        // Not in the sidebar (outside the BMP without all planes): show it on its own
+        searchMode = false;
+        currentNode = QPersistentModelIndex();
+        charTable->setContents(s_data()->blockLayout(block));
+        Q_EMIT q->displayedCharsChanged();
+        syncTreeToCurrentNode();
+        return;
+    }
+    selectNode(item);
+}
+
+void KCharSelectPrivate::runSearch()
+{
+    if (!searchItem) {
+        return;
+    }
+    if (QPersistentModelIndex(searchItem->index()) == currentNode && searchMode) {
+        search(); // the text changed
+    } else {
+        selectNode(searchItem);
     }
 }
 
 void KCharSelectPrivate::searchEditChanged()
 {
-    if (searchLine->text().isEmpty()) {
-        sectionCombo->setEnabled(true);
-        blockCombo->setEnabled(true);
+    const QString text = searchLine->text();
 
-        // upon leaving search mode, keep the same character selected
-        searchMode = false;
-        uint c = charTable->chr();
-        bool oldHistoryEnabled = historyEnabled;
-        historyEnabled = false;
-        blockSelected(blockCombo->currentIndex());
-        historyEnabled = oldHistoryEnabled;
-        q->setCurrentCodePoint(c);
-    } else {
-        sectionCombo->setEnabled(false);
-        blockCombo->setEnabled(false);
-
-        int length = searchLine->text().length();
-        if (length >= 3) {
-            search();
+    // Filter the tree, keeping what is shown in the table
+    syncingSidebar = true;
+    if (text.isEmpty()) {
+        if (searchItem) {
+            sidebarModel->removeRow(searchItem->row());
+            searchItem = nullptr;
         }
+        sidebarFilter->setFilterFixedString(QString());
+        sidebarTree->collapseAll();
+    } else {
+        const QString label = tr("Characters matching “%1”", "sidebar").arg(text);
+        if (!searchItem) {
+            searchItem = new QStandardItem(QIcon::fromTheme(QStringLiteral("edit-find")), label);
+            searchItem->setData(int(NodeKind::Search), NodeKindRole);
+            searchItem->setEditable(false);
+            auto *count = new QStandardItem();
+            count->setEditable(false);
+            sidebarModel->insertRow(0, {searchItem, count});
+        } else {
+            searchItem->setText(label);
+        }
+        sidebarFilter->setFilterFixedString(text);
+        sidebarTree->expandAll();
+    }
+    syncingSidebar = false;
+
+    if (text.isEmpty()) {
+        if (searchMode) {
+            // upon leaving search mode, keep the same character selected, in its block
+            searchMode = false;
+            const uint c = charTable->chr();
+            const bool oldHistoryEnabled = historyEnabled;
+            historyEnabled = false;
+            showBlock(s_data()->preferredBlockIndex(c));
+            historyEnabled = oldHistoryEnabled;
+            charTable->setChar(c);
+        }
+        syncTreeToCurrentNode();
+        return;
+    }
+
+    syncTreeToCurrentNode();
+    // Search as you type from three characters on; a single character or emoji searches at once
+    if (text.length() >= 3 || EmojiData::indexOfText(text) != -1 || !text.at(0).isLetterOrNumber()) {
+        runSearch();
     }
 }
 
@@ -1446,6 +1782,10 @@ void KCharSelectPrivate::search()
         return;
     }
     searchMode = true;
+    if (searchItem) {
+        currentNode = searchItem->index();
+        syncTreeToCurrentNode();
+    }
     QList<uint> contents = s_data()->find(searchLine->text());
     if (!allPlanesEnabled) {
         contents.erase(std::remove_if(contents.begin(), contents.end(), QChar::requiresSurrogates), contents.end());

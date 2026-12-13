@@ -10,8 +10,20 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QTest>
+#include <QTreeView>
 
 using namespace NerdCharSelect;
+
+// NerdCharSelect: the names from the sidebar's top level down to its current node
+static QStringList sidebarPath(const KCharSelect &selector)
+{
+    const auto *tree = selector.findChild<QTreeView *>(QStringLiteral("sidebarTree"));
+    QStringList path;
+    for (QModelIndex index = tree->currentIndex().siblingAtColumn(0); index.isValid(); index = index.parent()) {
+        path.prepend(index.data().toString());
+    }
+    return path;
+}
 
 // Expected values are taken from the pinned glyphnames.json (Nerd Fonts 3.5.1)
 class NerdFontsDataTest : public QObject
@@ -285,8 +297,7 @@ private Q_SLOTS:
         selector.setAllPlanesEnabled(true);
         selector.setCurrentCodePoint(0xF02A4);
         QCOMPARE(selector.currentCodePoint(), 0xF02A4u);
-        QCOMPARE(selector.findChild<QComboBox *>(QStringLiteral("sectionCombo"))->currentText(), QStringLiteral("Nerd Fonts"));
-        QCOMPARE(selector.findChild<QComboBox *>(QStringLiteral("blockCombo"))->currentText(), QStringLiteral("Material Design Icons"));
+        QCOMPARE(sidebarPath(selector), (QStringList{QStringLiteral("Nerd Fonts"), QStringLiteral("Material Design Icons")}));
         QVERIFY(selector.displayedCodePoints().contains(0xF02A4));
         QCOMPARE(selector.displayedCodePoints().size(), 6896);
     }
@@ -295,20 +306,20 @@ private Q_SLOTS:
     {
         KCharSelect selector(nullptr, nullptr);
         selector.setAllPlanesEnabled(true);
-        QLineEdit *searchLineEdit = selector.findChild<QLineEdit *>();
+        QLineEdit *searchLineEdit = selector.findChild<QLineEdit *>(QStringLiteral("searchLine"));
         QVERIFY(searchLineEdit);
         searchLineEdit->setText(QStringLiteral("nf-md-github"));
         Q_EMIT searchLineEdit->returnPressed();
         QCOMPARE(selector.displayedCodePoints(), QList<uint>{0xF02A4});
-        // The search result's icon set is shown in the combos
         QCOMPARE(selector.currentCodePoint(), 0xF02A4u);
-        QCOMPARE(selector.findChild<QComboBox *>(QStringLiteral("sectionCombo"))->currentText(), QStringLiteral("Nerd Fonts"));
-        QCOMPARE(selector.findChild<QComboBox *>(QStringLiteral("blockCombo"))->currentText(), QStringLiteral("Material Design Icons"));
+        // The search shows as the sidebar's top node
+        QCOMPARE(sidebarPath(selector), QStringList{QStringLiteral("Characters matching “nf-md-github”")});
 
         // Leaving search keeps the glyph selected, inside its icon set
         searchLineEdit->clear();
         QCOMPARE(selector.currentCodePoint(), 0xF02A4u);
         QCOMPARE(selector.displayedCodePoints().size(), 6896);
+        QCOMPARE(sidebarPath(selector), (QStringList{QStringLiteral("Nerd Fonts"), QStringLiteral("Material Design Icons")}));
     }
 };
 
