@@ -8,6 +8,7 @@
 
 #include "kcharselect.h"
 #include "emojidata_p.h"
+#include "fontcatalog_p.h"
 #include "kcharselect_p.h"
 #include "nerdfontsdata_p.h"
 
@@ -24,8 +25,12 @@
 #include <QFontDatabase>
 #include <QGlyphRun>
 #include <QHeaderView>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPersistentModelIndex>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
 #include <QTreeView>
@@ -42,11 +47,32 @@ namespace NerdCharSelect
 
 Q_GLOBAL_STATIC(KCharSelectData, s_data)
 
-// NerdCharSelect: the installed color emoji font, or an empty string
+// NerdCharSelect: the color emoji font the user picked, or empty for the system's
+static QString &emojiFontOverride()
+{
+    static QString family;
+    return family;
+}
+
+// NerdCharSelect: the system's color emoji font: fontconfig's "emoji" alias, or
+// else the first installed common one; empty if there is none
+static QString systemEmojiFontFamily()
+{
+    static const QString family = [] {
+        const QString system = FontCatalog::systemEmojiFamily();
+        return system.isEmpty() ? EmojiData::preferredFontFamily(QFontDatabase::families()) : system;
+    }();
+    return family;
+}
+
+// NerdCharSelect: the color emoji font in use, or an empty string
 static QString emojiFontFamily()
 {
-    static const QString family = EmojiData::preferredFontFamily(QFontDatabase::families());
-    return family;
+    const QString &chosen = emojiFontOverride();
+    if (!chosen.isEmpty() && QFontDatabase::families().contains(chosen)) {
+        return chosen;
+    }
+    return systemEmojiFontFamily();
 }
 
 // NerdCharSelect: whether font draws text as one glyph of its own. A color emoji
@@ -188,6 +214,23 @@ public:
     QPersistentModelIndex currentNode; // source index of the node shown in the table
     bool syncingSidebar = false; // ignore the tree's selection changes we cause ourselves
     QAction *showSidebarAction = nullptr;
+    // NerdCharSelect: the sidebar's Characters and Fonts tabs, each with its own search text
+    QTabBar *sidebarTabs = nullptr;
+    QStackedWidget *sidebarStack = nullptr;
+    QString tabSearchText[2];
+    QTreeView *fontTree = nullptr;
+    QStandardItemModel *fontModel = nullptr;
+    QSortFilterProxyModel *fontFilter = nullptr;
+    QLabel *fontCountLabel = nullptr;
+    QHash<QString, QStandardItem *> fontItems; // by family name
+    QAction *filterColor = nullptr;
+    QAction *filterMono = nullptr;
+    QAction *filterVariable = nullptr;
+    QAction *filterNerdFonts = nullptr;
+    QAction *filterHasGlyph = nullptr;
+    QString selectedStyle; // the style picked in the Fonts tab, kept with the font combo's family
+    bool syncingFonts = false;
+    bool previewing = false;
     KCharSelectTable *charTable = nullptr;
     QTextBrowser *detailBrowser = nullptr;
 
@@ -222,6 +265,19 @@ public:
     void runSearch(); // select the search node, or search again if it is selected
     BlockLayout layoutForNode(QStandardItem *item);
     int nodeCount(QStandardItem *item);
+    // NerdCharSelect: the Fonts tab
+    QWidget *createFontsPage(QWidget *parent);
+    void buildFontTree();
+    void applyFontFilter();
+    void fontNodeActivated(const QModelIndex &proxyIndex);
+    void previewFontNode(const QModelIndex &proxyIndex);
+    void endFontPreview();
+    void selectFont(const QString &family, const QString &style);
+    void syncFontTree();
+    void fontContextMenu(const QPoint &pos);
+    void sidebarTabChanged(int tab);
+    void showFontsWithGlyph();
+    void setEmojiFontFamily(const QString &family, bool notify);
 };
 
 } // namespace NerdCharSelect
@@ -586,12 +642,13 @@ protected:
     }
 };
 
-// Counts are computed when a row is first shown: some version blocks take a moment
+// The second column (counts, font badges) is computed when a row is first shown:
+// some version blocks take a moment
 class SidebarModel : public QStandardItemModel
 {
 public:
     using QStandardItemModel::QStandardItemModel;
-    std::function<int(QStandardItem *)> count;
+    std::function<QString(QStandardItem *)> secondColumn;
 
     void clearCounts()
     {
@@ -610,15 +667,15 @@ public:
             }
             auto it = m_counts.constFind(nameItem);
             if (it == m_counts.constEnd()) {
-                it = m_counts.insert(nameItem, count ? count(nameItem) : -1);
+                it = m_counts.insert(nameItem, secondColumn ? secondColumn(nameItem) : QString());
             }
-            return it.value() >= 0 ? QVariant(QLocale().toString(it.value())) : QVariant();
+            return it.value().isEmpty() ? QVariant() : QVariant(it.value());
         }
         return QStandardItemModel::data(index, role);
     }
 
 private:
-    mutable QHash<QStandardItem *, int> m_counts;
+    mutable QHash<QStandardItem *, QString> m_counts;
 };
 } // namespace
 
@@ -638,6 +695,17 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->searchLine = new QLineEdit(d->sidebar);
     d->searchLine->setObjectName(QStringLiteral("searchLine"));
     sidebarLayout->addWidget(d->searchLine);
+
+    // NerdCharSelect: Characters and Fonts tabs below the search field
+    d->sidebarTabs = new QTabBar(d->sidebar);
+    d->sidebarTabs->setObjectName(QStringLiteral("sidebarTabs"));
+    d->sidebarTabs->setDocumentMode(true);
+    d->sidebarTabs->setExpanding(true);
+    d->sidebarTabs->addTab(tr("Characters", "@title:tab"));
+    d->sidebarTabs->addTab(tr("Fonts", "@title:tab"));
+    sidebarLayout->addWidget(d->sidebarTabs);
+    d->sidebarStack = new QStackedWidget(d->sidebar);
+    sidebarLayout->addWidget(d->sidebarStack, 1);
     d->searchLine->setPlaceholderText(tr("Search…", "@info:placeholder"));
     d->searchLine->setClearButtonEnabled(true);
     d->searchLine->setToolTip(tr("Filter the list, or search for characters by name, code point or the character itself", "@info:tooltip"));
@@ -674,7 +742,11 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->sidebarTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     d->sidebarTree->setSelectionMode(QAbstractItemView::SingleSelection);
     d->sidebarTree->header()->setStretchLastSection(false);
-    sidebarLayout->addWidget(d->sidebarTree, 1);
+    d->sidebarStack->addWidget(d->sidebarTree);
+    d->sidebarStack->addWidget(d->createFontsPage(d->sidebarStack));
+    connect(d->sidebarTabs, &QTabBar::currentChanged, this, [this](int tab) {
+        d->sidebarTabChanged(tab);
+    });
     connect(d->sidebarTree->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current) {
         d->nodeActivated(current);
     });
@@ -748,6 +820,10 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->fontSizeSpinBox->setToolTip(tr("Set font size", "@info:tooltip"));
 
     connect(d->fontCombo, &QFontComboBox::currentFontChanged, this, [this]() {
+        // NerdCharSelect: a family picked in the combo starts with its default style
+        if (!d->syncingFonts) {
+            d->selectedStyle.clear();
+        }
         d->fontSelected();
     });
     connect(d->fontSizeSpinBox, &QSpinBox::valueChanged, this, [this]() {
@@ -772,6 +848,8 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     }
     if (!(BlockCombos & controls)) {
         d->sidebarTree->hide();
+        d->sidebarTabs->hide();
+        d->sidebarStack->hide();
     }
 
     QSplitter *splitter = new QSplitter(this);
@@ -835,6 +913,7 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     }
 
     d->buildSidebar();
+    d->buildFontTree();
     d->showBlock(0); // Basic Latin
     setCurrentCodePoint(QChar::Null);
 
@@ -850,9 +929,22 @@ QSize KCharSelect::sizeHint() const
 
 void KCharSelect::setCurrentFont(const QFont &_font)
 {
+    d->syncingFonts = true;
+    d->selectedStyle = _font.styleName(); // NerdCharSelect: keep a style picked in the Fonts tab
     d->fontCombo->setCurrentFont(_font);
     d->fontSizeSpinBox->setValue(_font.pointSize());
+    d->syncingFonts = false;
     d->fontSelected();
+}
+
+QString KCharSelect::emojiFontFamily() const
+{
+    return NerdCharSelect::emojiFontFamily();
+}
+
+void KCharSelect::setEmojiFontFamily(const QString &family)
+{
+    d->setEmojiFontFamily(family, false);
 }
 
 void KCharSelect::setAllPlanesEnabled(bool all)
@@ -1032,9 +1124,23 @@ void KCharSelectPrivate::forward()
 
 void KCharSelectPrivate::fontSelected()
 {
+    if (syncingFonts) {
+        return;
+    }
     QFont font = fontCombo->currentFont();
     font.setPointSize(fontSizeSpinBox->value());
+    // NerdCharSelect: the style picked in the Fonts tab, if the family has it
+    if (!selectedStyle.isEmpty() && QFontDatabase::styles(font.family()).contains(selectedStyle)) {
+        font.setStyleName(selectedStyle);
+    } else {
+        selectedStyle.clear();
+    }
+    previewing = false;
     charTable->setFont(font);
+    syncFontTree();
+    if (detailBrowser) {
+        slotUpdateUnicode(charTable->chr());
+    }
     Q_EMIT q->currentFontChanged(font);
 }
 
@@ -1052,6 +1158,10 @@ void KCharSelectPrivate::updateCurrentChar(uint c)
         Q_EMIT q->currentCharChanged(QChar(c));
     }
     Q_EMIT q->currentCodePointChanged(c);
+    // NerdCharSelect: keep the Fonts tab's "has the selected character" filter current
+    if (filterHasGlyph && filterHasGlyph->isChecked()) {
+        applyFontFilter();
+    }
 
     if (searchLine) {
         historyAdd(c, searchMode, searchLine->text());
@@ -1268,6 +1378,31 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         }
     }
 
+    // NerdCharSelect: installed fonts that have this character, each showing it
+    if (FontCatalog::hasFontconfig() && s_data()->isPrint(c)) {
+        QStringList families = FontCatalog::familiesWith(glyphText(c)).values();
+        if (!families.isEmpty()) {
+            std::sort(families.begin(), families.end(), [](const QString &a, const QString &b) {
+                return QString::localeAwareCompare(a, b) < 0;
+            });
+            constexpr int shown = 8;
+            html += heading(tr("Fonts with This Character"));
+            QString entities;
+            for (uint cp : codePoints) {
+                entities += QLatin1String("&#") + QString::number(cp) + QLatin1Char(';');
+            }
+            for (int i = 0; i < qMin(shown, int(families.size())); ++i) {
+                const QString family = families.at(i).toHtmlEscaped();
+                html += QLatin1String("<li><a href=\"font:") + QString::fromLatin1(QUrl::toPercentEncoding(families.at(i))) + QLatin1String("\"><font face=\"")
+                    + family + QLatin1String("\" size=\"+1\">") + entities + QLatin1String("</font>&nbsp; ") + family + QLatin1String("</a></li>");
+            }
+            if (families.size() > shown) {
+                html += QLatin1String("<li><a href=\"fonts-with-character:\">") + tr("All %1 fonts…").arg(families.size()) + QLatin1String("</a></li>");
+            }
+            html += QLatin1String("</ul>");
+        }
+    }
+
     const QStringList aliases = s_data()->aliases(c);
     const QStringList notes = s_data()->notes(c);
     const QList<uint> seeAlso = s_data()->seeAlso(c);
@@ -1465,8 +1600,9 @@ void KCharSelectPrivate::buildSidebar()
     auto *model = static_cast<SidebarModel *>(sidebarModel);
     model->clear();
     model->clearCounts();
-    model->count = [this](QStandardItem *item) {
-        return nodeCount(item);
+    model->secondColumn = [this](QStandardItem *item) {
+        const int count = nodeCount(item);
+        return count >= 0 ? QLocale().toString(count) : QString();
     };
     sidebarModel->setColumnCount(2);
     blockItems.clear();
@@ -1724,9 +1860,495 @@ void KCharSelectPrivate::runSearch()
     }
 }
 
+// NerdCharSelect: the Fonts tab
+namespace
+{
+enum FontRole {
+    FontKindRole = Qt::UserRole + 1,
+    FontFamilyRole,
+    FontStyleRole,
+};
+
+enum class FontKind {
+    Family,
+    Style,
+    Styles, // holds the styles of a family that also has families grouped under it
+};
+
+// Filters families by name and by the Filter menu's features; a family is also
+// kept when one of the families grouped under it is
+class FontFilter : public QSortFilterProxyModel
+{
+public:
+    using QSortFilterProxyModel::QSortFilterProxyModel;
+
+    QString text;
+    bool color = false;
+    bool mono = false;
+    bool variable = false;
+    bool nerdFonts = false;
+    bool hasGlyph = false;
+    QSet<QString> withGlyph;
+
+    void refresh()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        invalidateFilter();
+#endif
+    }
+
+    bool familyMatches(const QString &name) const
+    {
+        const FontCatalog::Family *family = FontCatalog::family(name);
+        if (!family) {
+            return false;
+        }
+        if ((color && !family->color) || (mono && !family->monospace) || (variable && !family->variable) || (nerdFonts && !family->nerdFont)
+            || (hasGlyph && !withGlyph.contains(name))) {
+            return false;
+        }
+        return text.isEmpty() || name.contains(text, Qt::CaseInsensitive);
+    }
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex &parent) const override
+    {
+        const QModelIndex index = sourceModel()->index(row, 0, parent);
+        if (index.data(FontKindRole).toInt() != int(FontKind::Family)) {
+            return familyMatches(index.data(FontFamilyRole).toString());
+        }
+        if (familyMatches(index.data(FontFamilyRole).toString())) {
+            return true;
+        }
+        for (int child = 0; child < sourceModel()->rowCount(index); ++child) {
+            if (sourceModel()->index(child, 0, index).data(FontKindRole).toInt() == int(FontKind::Family) && filterAcceptsRow(child, index)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// Calls a function when the mouse leaves a widget
+class LeaveWatcher : public QObject
+{
+public:
+    LeaveWatcher(QObject *parent, std::function<void()> onLeave)
+        : QObject(parent)
+        , m_onLeave(std::move(onLeave))
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Leave) {
+            m_onLeave();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void()> m_onLeave;
+};
+
+QString fontTooltip(const FontCatalog::Family &family, const FontCatalog::Face *face)
+{
+    QString tip = QLatin1String("<b>") + family.name.toHtmlEscaped() + QLatin1String("</b>");
+    if (face) {
+        tip += QLatin1Char(' ') + face->style.toHtmlEscaped();
+        if (!face->file.isEmpty()) {
+            tip += QLatin1String("<br />") + face->file.toHtmlEscaped();
+        }
+        if (!face->foundry.isEmpty()) {
+            tip += QLatin1String("<br />") + QCoreApplication::translate("KCharSelect", "Foundry: %1").arg(face->foundry.toHtmlEscaped());
+        }
+    } else {
+        tip += QLatin1String("<br />") + QCoreApplication::translate("KCharSelect", "%n style(s)", nullptr, family.faces.size());
+    }
+    const QStringList badges = FontCatalog::badges(family);
+    if (!badges.isEmpty()) {
+        tip += QLatin1String("<br />") + badges.join(QStringLiteral(" · ")).toHtmlEscaped();
+    }
+    return tip;
+}
+} // namespace
+
+QWidget *KCharSelectPrivate::createFontsPage(QWidget *parent)
+{
+    auto *page = new QWidget(parent);
+    page->setObjectName(QStringLiteral("fontsPage"));
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    auto *bar = new QHBoxLayout();
+    auto *filterButton = new QToolButton(page);
+    filterButton->setObjectName(QStringLiteral("fontFilterButton"));
+    filterButton->setText(tr("Filter", "@action:button fonts"));
+    filterButton->setIcon(QIcon::fromTheme(QStringLiteral("view-filter")));
+    filterButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    filterButton->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(filterButton);
+    auto addFilter = [this, menu](const QString &text, const QString &name, const QString &tip) {
+        QAction *action = menu->addAction(text);
+        action->setObjectName(name);
+        action->setToolTip(tip);
+        action->setCheckable(true);
+        QObject::connect(action, &QAction::toggled, q, [this]() {
+            applyFontFilter();
+        });
+        return action;
+    };
+    filterColor = addFilter(tr("Color", "font filter"), QStringLiteral("filterColor"), tr("Fonts with color glyphs, such as emoji fonts"));
+    filterMono = addFilter(tr("Monospaced", "font filter"), QStringLiteral("filterMono"), tr("Fonts whose glyphs all have the same width"));
+    filterVariable = addFilter(tr("Variable", "font filter"), QStringLiteral("filterVariable"), tr("Variable fonts, with adjustable weight or width"));
+    filterNerdFonts = addFilter(tr("Nerd Fonts", "font filter"), QStringLiteral("filterNerdFonts"), tr("Fonts patched with Nerd Fonts icons"));
+    menu->addSeparator();
+    filterHasGlyph = addFilter(tr("Has the Selected Character", "font filter"), QStringLiteral("filterHasGlyph"), tr("Fonts with a glyph for the selected character"));
+    filterHasGlyph->setEnabled(FontCatalog::hasFontconfig());
+    filterButton->setMenu(menu);
+    bar->addWidget(filterButton);
+    fontCountLabel = new QLabel(page);
+    fontCountLabel->setObjectName(QStringLiteral("fontCountLabel"));
+    QPalette dim = fontCountLabel->palette();
+    dim.setColor(QPalette::WindowText, dim.color(QPalette::PlaceholderText));
+    fontCountLabel->setPalette(dim);
+    bar->addWidget(fontCountLabel, 1);
+    layout->addLayout(bar);
+
+    fontModel = new SidebarModel(page);
+    static_cast<SidebarModel *>(fontModel)->secondColumn = [](QStandardItem *item) {
+        if (item->data(FontKindRole).toInt() != int(FontKind::Family)) {
+            return QString();
+        }
+        const FontCatalog::Family *family = FontCatalog::family(item->data(FontFamilyRole).toString());
+        if (!family) {
+            return QString();
+        }
+        QStringList badges;
+        if (family->nerdFont) {
+            // The Nerd Fonts version is in the font's version string
+            const QString version = fontNerdFontsVersion(QFont(family->name));
+            badges.append(version.isEmpty() ? QStringLiteral("NF") : QStringLiteral("NF ") + version);
+        }
+        if (family->color) {
+            badges.append(QCoreApplication::translate("KCharSelect", "Color", "font badge"));
+        }
+        if (family->variable) {
+            badges.append(QCoreApplication::translate("KCharSelect", "Var", "font badge: variable font"));
+        }
+        if (family->bitmap) {
+            badges.append(QCoreApplication::translate("KCharSelect", "Bitmap", "font badge"));
+        }
+        for (const QString &format : family->formats) {
+            if (format == QLatin1String("WOFF") || format == QLatin1String("WOFF2") || format == QLatin1String("Type 1")) {
+                badges.append(format);
+            }
+        }
+        return badges.join(QStringLiteral(" · "));
+    };
+    auto *filter = new FontFilter(page);
+    fontFilter = filter;
+    fontFilter->setSourceModel(fontModel);
+
+    fontTree = new QTreeView(page);
+    fontTree->setObjectName(QStringLiteral("fontTree"));
+    fontTree->setModel(fontFilter);
+    fontTree->setHeaderHidden(true);
+    fontTree->setUniformRowHeights(true);
+    fontTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    fontTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    fontTree->header()->setStretchLastSection(false);
+    fontTree->setMouseTracking(true);
+    fontTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    layout->addWidget(fontTree, 1);
+
+    QObject::connect(fontTree->selectionModel(), &QItemSelectionModel::currentChanged, q, [this](const QModelIndex &current) {
+        fontNodeActivated(current);
+    });
+    // Hovering a font previews it in the table; leaving the list ends the preview
+    QObject::connect(fontTree, &QAbstractItemView::entered, q, [this](const QModelIndex &index) {
+        previewFontNode(index);
+    });
+    fontTree->viewport()->installEventFilter(new LeaveWatcher(fontTree, [this]() {
+        endFontPreview();
+    }));
+    QObject::connect(fontTree, &QWidget::customContextMenuRequested, q, [this](const QPoint &pos) {
+        fontContextMenu(pos);
+    });
+    return page;
+}
+
+void KCharSelectPrivate::buildFontTree()
+{
+    syncingFonts = true;
+    auto *model = static_cast<SidebarModel *>(fontModel);
+    model->clear();
+    model->clearCounts();
+    model->setColumnCount(2);
+    fontItems.clear();
+
+    const QList<FontCatalog::Family> &families = FontCatalog::families();
+    QStringList names;
+    for (const FontCatalog::Family &family : families) {
+        names.append(family.name);
+    }
+    QHash<QString, QString> parents;
+    QSet<QString> hasSubfamilies;
+    for (const FontCatalog::Family &family : families) {
+        const QString parentName = FontCatalog::parentFamily(family.name, names);
+        parents.insert(family.name, parentName);
+        hasSubfamilies.insert(parentName);
+    }
+    // Families are sorted, so a family's parent ("Noto Sans" for "Noto Sans Arabic") comes first
+    for (const FontCatalog::Family &family : families) {
+        const QString parentName = parents.value(family.name);
+        QStandardItem *parent = fontItems.value(parentName, model->invisibleRootItem());
+        // Grouped families are shown by what they add to the group's name
+        const QString label = parentName.isEmpty() ? family.name : family.name.mid(parentName.size() + 1);
+        auto *item = new QStandardItem(label);
+        item->setEditable(false);
+        item->setData(int(FontKind::Family), FontKindRole);
+        item->setData(family.name, FontFamilyRole);
+        item->setToolTip(fontTooltip(family, nullptr));
+        if (family.faces.size() > 1) {
+            // Styles go first, or into a node of their own when families are grouped under this one
+            QStandardItem *styleParent = item;
+            if (hasSubfamilies.contains(family.name)) {
+                styleParent = new QStandardItem(tr("Styles (%1)", "font styles").arg(family.faces.size()));
+                styleParent->setEditable(false);
+                styleParent->setData(int(FontKind::Styles), FontKindRole);
+                styleParent->setData(family.name, FontFamilyRole);
+                auto *empty = new QStandardItem();
+                empty->setEditable(false);
+                item->appendRow({styleParent, empty});
+            }
+            for (const FontCatalog::Face &face : family.faces) {
+                auto *style = new QStandardItem(face.style);
+                style->setEditable(false);
+                style->setData(int(FontKind::Style), FontKindRole);
+                style->setData(family.name, FontFamilyRole);
+                style->setData(face.style, FontStyleRole);
+                style->setToolTip(fontTooltip(family, &face));
+                auto *empty = new QStandardItem();
+                empty->setEditable(false);
+                styleParent->appendRow({style, empty});
+            }
+        }
+        auto *badges = new QStandardItem();
+        badges->setEditable(false);
+        parent->appendRow({item, badges});
+        fontItems.insert(family.name, item);
+    }
+    fontTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    fontTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    syncingFonts = false;
+    applyFontFilter();
+}
+
+void KCharSelectPrivate::applyFontFilter()
+{
+    auto *filter = static_cast<FontFilter *>(fontFilter);
+    filter->text = tabSearchText[1];
+    filter->color = filterColor->isChecked();
+    filter->mono = filterMono->isChecked();
+    filter->variable = filterVariable->isChecked();
+    filter->nerdFonts = filterNerdFonts->isChecked();
+    filter->hasGlyph = filterHasGlyph->isChecked();
+    if (filter->hasGlyph) {
+        filter->withGlyph = FontCatalog::familiesWith(glyphText(charTable ? charTable->chr() : 0));
+    }
+    syncingFonts = true;
+    filter->refresh();
+    syncingFonts = false;
+
+    // Open groups while filtering, so matches inside them show
+    const bool filtering = !filter->text.isEmpty() || filter->color || filter->mono || filter->variable || filter->nerdFonts || filter->hasGlyph;
+    int shown = 0;
+    std::function<void(const QModelIndex &)> walk = [&](const QModelIndex &parent) {
+        for (int row = 0; row < fontFilter->rowCount(parent); ++row) {
+            const QModelIndex index = fontFilter->index(row, 0, parent);
+            if (index.data(FontKindRole).toInt() != int(FontKind::Family)) {
+                continue;
+            }
+            shown += filter->familyMatches(index.data(FontFamilyRole).toString()) ? 1 : 0;
+            bool hasSubfamilies = false;
+            for (int child = 0; child < fontFilter->rowCount(index); ++child) {
+                hasSubfamilies = hasSubfamilies || fontFilter->index(child, 0, index).data(FontKindRole).toInt() == int(FontKind::Family);
+            }
+            if (filtering && hasSubfamilies) {
+                fontTree->expand(index);
+            }
+            walk(index);
+        }
+    };
+    if (!filtering) {
+        fontTree->collapseAll();
+    }
+    walk(QModelIndex());
+    fontCountLabel->setText(filtering ? tr("%1 of %2 families").arg(shown).arg(FontCatalog::families().size())
+                                      : tr("%n families", nullptr, FontCatalog::families().size()));
+    syncFontTree();
+}
+
+void KCharSelectPrivate::fontNodeActivated(const QModelIndex &proxyIndex)
+{
+    if (syncingFonts || !proxyIndex.isValid()) {
+        return;
+    }
+    const QModelIndex index = proxyIndex.siblingAtColumn(0);
+    selectFont(index.data(FontFamilyRole).toString(), index.data(FontStyleRole).toString());
+}
+
+void KCharSelectPrivate::selectFont(const QString &family, const QString &style)
+{
+    if (family.isEmpty()) {
+        return;
+    }
+    selectedStyle = style;
+    syncingFonts = true;
+    fontCombo->setCurrentFont(QFont(family));
+    syncingFonts = false;
+    fontSelected();
+}
+
+void KCharSelectPrivate::previewFontNode(const QModelIndex &proxyIndex)
+{
+    const QModelIndex index = proxyIndex.siblingAtColumn(0);
+    const QString family = index.data(FontFamilyRole).toString();
+    if (family.isEmpty()) {
+        return;
+    }
+    QFont font(family);
+    font.setPointSize(fontSizeSpinBox->value());
+    const QString style = index.data(FontStyleRole).toString();
+    if (!style.isEmpty()) {
+        font.setStyleName(style);
+    }
+    previewing = true;
+    charTable->setFont(font);
+}
+
+void KCharSelectPrivate::endFontPreview()
+{
+    if (!previewing) {
+        return;
+    }
+    previewing = false;
+    QFont font = fontCombo->currentFont();
+    font.setPointSize(fontSizeSpinBox->value());
+    if (!selectedStyle.isEmpty()) {
+        font.setStyleName(selectedStyle);
+    }
+    charTable->setFont(font);
+}
+
+void KCharSelectPrivate::syncFontTree()
+{
+    if (!fontTree || fontItems.isEmpty()) {
+        return;
+    }
+    QStandardItem *item = fontItems.value(fontCombo->currentFont().family());
+    if (item && !selectedStyle.isEmpty()) {
+        // The style is a child, or in the family's "Styles" node
+        QStandardItem *styles = item;
+        for (int row = 0; row < item->rowCount(); ++row) {
+            if (item->child(row)->data(FontKindRole).toInt() == int(FontKind::Styles)) {
+                styles = item->child(row);
+            }
+        }
+        for (int row = 0; row < styles->rowCount(); ++row) {
+            if (styles->child(row)->data(FontStyleRole).toString() == selectedStyle) {
+                item = styles->child(row);
+                break;
+            }
+        }
+    }
+    const QModelIndex proxyIndex = item ? fontFilter->mapFromSource(item->index()) : QModelIndex();
+    syncingFonts = true;
+    if (proxyIndex.isValid()) {
+        fontTree->setCurrentIndex(proxyIndex);
+        fontTree->scrollTo(proxyIndex);
+    } else {
+        fontTree->selectionModel()->clear();
+        fontTree->scrollToTop();
+    }
+    syncingFonts = false;
+}
+
+void KCharSelectPrivate::fontContextMenu(const QPoint &pos)
+{
+    const QModelIndex index = fontTree->indexAt(pos).siblingAtColumn(0);
+    const QString family = index.data(FontFamilyRole).toString();
+    if (family.isEmpty()) {
+        return;
+    }
+    const QString style = index.data(FontStyleRole).toString();
+    QMenu menu(fontTree);
+    menu.addAction(tr("Use for Characters", "@action:inmenu font"), q, [this, family, style]() {
+        selectFont(family, style);
+    });
+    const FontCatalog::Family *info = FontCatalog::family(family);
+    QAction *emoji = menu.addAction(tr("Use for Emoji", "@action:inmenu font"), q, [this, family]() {
+        setEmojiFontFamily(family, true);
+    });
+    emoji->setEnabled(info && info->color && family != emojiFontFamily());
+    if (!emojiFontOverride().isEmpty()) {
+        menu.addAction(tr("Use the System Emoji Font (%1)", "@action:inmenu font").arg(systemEmojiFontFamily()), q, [this]() {
+            setEmojiFontFamily(QString(), true);
+        });
+    }
+    menu.exec(fontTree->viewport()->mapToGlobal(pos));
+}
+
+void KCharSelectPrivate::setEmojiFontFamily(const QString &family, bool notify)
+{
+    if (emojiFontOverride() == family) {
+        return;
+    }
+    emojiFontOverride() = family;
+    charTable->setFont(charTable->font()); // recomputes the emoji font
+    slotUpdateUnicode(charTable->chr());
+    if (notify) {
+        Q_EMIT q->emojiFontFamilyChanged(family);
+    }
+}
+
+void KCharSelectPrivate::sidebarTabChanged(int tab)
+{
+    // Each tab keeps its own search text
+    endFontPreview();
+    const QSignalBlocker blocker(searchLine);
+    searchLine->setText(tabSearchText[tab]);
+    sidebarStack->setCurrentIndex(tab);
+    searchLine->setPlaceholderText(tab == 0 ? tr("Search…", "@info:placeholder") : tr("Filter fonts…", "@info:placeholder"));
+    if (tab == 1) {
+        applyFontFilter();
+    }
+}
+
+void KCharSelectPrivate::showFontsWithGlyph()
+{
+    if (!q->findChild<QWidget *>(QStringLiteral("sidebar"))->isVisible() && showSidebarAction->isEnabled()) {
+        showSidebarAction->setChecked(true);
+    }
+    filterHasGlyph->setChecked(true);
+    sidebarTabs->setCurrentIndex(1);
+}
+
 void KCharSelectPrivate::searchEditChanged()
 {
     const QString text = searchLine->text();
+    // NerdCharSelect: on the Fonts tab, the search field filters fonts
+    if (sidebarTabs && sidebarTabs->currentIndex() == 1) {
+        tabSearchText[1] = text;
+        applyFontFilter();
+        return;
+    }
+    tabSearchText[0] = text;
 
     // Filter the tree, keeping what is shown in the table
     syncingSidebar = true;
@@ -1826,6 +2448,15 @@ void KCharSelectPrivate::search()
 void KCharSelectPrivate::linkClicked(QUrl url)
 {
     QString hex = url.toString();
+    // NerdCharSelect: "font:<family>" selects a font; "fonts-with-character:" lists them all
+    if (hex.startsWith(QLatin1String("font:"))) {
+        selectFont(QUrl::fromPercentEncoding(hex.mid(5).toUtf8()), QString());
+        return;
+    }
+    if (hex == QLatin1String("fonts-with-character:")) {
+        showFontsWithGlyph();
+        return;
+    }
     // NerdCharSelect: "block:<index>" opens a block, such as the emoji added in a version
     if (hex.startsWith(QLatin1String("block:"))) {
         bool ok = false;
