@@ -6,6 +6,7 @@
 */
 
 #include "kcharselectdata_p.h"
+#include "emojidata_p.h"
 #include "nerdfontsdata_p.h"
 
 #include <QCoreApplication>
@@ -19,6 +20,9 @@
 
 #include <QStandardPaths>
 #include <string.h>
+
+#include <algorithm>
+#include <functional>
 
 /* constants for hangul (de)composition, see UAX #15 */
 #define SBase 0xAC00
@@ -213,7 +217,7 @@ QList<uint> KCharSelectData::blockContents(int block)
     }
 
     if (block >= unicodeBlockCount()) {
-        return NerdFontsData::setContents(block - unicodeBlockCount());
+        return blockLayout(block).chars;
     }
 
     const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
@@ -246,10 +250,14 @@ QList<int> KCharSelectData::sectionContents(int section)
         return QList<int>();
     }
 
-    if (section == nerdFontsSectionIndex()) {
+    if (section > unicodeSectionCount()) {
+        const auto extraSection = ExtraSection(section - unicodeSectionCount() - 1);
         QList<int> blocks;
-        for (int set = 0; set < NerdFontsData::setCount(); ++set) {
-            blocks.append(unicodeBlockCount() + set);
+        const QList<ExtraBlock> &extras = extraBlocks();
+        for (int i = 0; i < extras.size(); ++i) {
+            if (extras.at(i).section == extraSection) {
+                blocks.append(unicodeBlockCount() + i);
+            }
         }
         return blocks;
     }
@@ -296,13 +304,19 @@ QStringList KCharSelectData::sectionList()
         list.append(QCoreApplication::translate("KCharSelectData", data + i, "KCharSelect section name"));
         i += qstrlen(data + i) + 1;
     }
-    list.append(QCoreApplication::translate("KCharSelectData", "Nerd Fonts", "KCharSelect section name"));
+    for (auto section : {ExtraSection::NerdFonts, ExtraSection::Emoji, ExtraSection::UnicodeVersions, ExtraSection::EmojiVersions, ExtraSection::NerdFontsReleases}) {
+        list.append(extraSectionName(section));
+    }
 
     return list;
 }
 
 QString KCharSelectData::block(uint c)
 {
+    // NerdCharSelect: an emoji sequence is not in any Unicode block
+    if (EmojiData::isSequenceId(c)) {
+        return QString();
+    }
     // NerdCharSelect: planes 15 and 16 are not in the database; blockIndex() would say "Basic Latin"
     if (c >= 0xF0000 && c <= 0xFFFFF) {
         return QCoreApplication::translate("KCharSelectData", "Supplementary Private Use Area-A", "KCharselect unicode block name");
@@ -322,6 +336,11 @@ QString KCharSelectData::name(uint c)
 {
     if (!openDataFile()) {
         return QString();
+    }
+
+    // NerdCharSelect: emoji sequences are named by CLDR
+    if (EmojiData::isSequenceId(c)) {
+        return EmojiData::name(EmojiData::indexOf(c));
     }
 
     if ((c & 0xFFFE) == 0xFFFE || (c >= 0xFDD0 && c <= 0xFDEF)) {
@@ -357,9 +376,16 @@ QString KCharSelectData::name(uint c)
         if (!className.isEmpty()) {
             return className;
         }
-        const QList<NerdFontsData::LegacyGlyph> legacy = NerdFontsData::legacyAt(c);
-        if (!legacy.isEmpty()) {
-            return QCoreApplication::translate("KCharSelectData", "%1 (removed)", "legacy Nerd Fonts glyph name").arg(legacy.first().className);
+        // Name the glyph that was here last, in any release since 1.1.0
+        const QList<NerdFontsData::HistoryEntry> history = NerdFontsData::historyAt(c);
+        if (!history.isEmpty()) {
+            const auto last = std::max_element(history.cbegin(), history.cend(), [](const auto &a, const auto &b) {
+                return a.last < b.last;
+            });
+            if (NerdFontsData::historyOf(last->className).last().last == NerdFontsData::releaseCount() - 1) {
+                return QCoreApplication::translate("KCharSelectData", "%1 (moved)", "Nerd Fonts glyph that moved to another code point").arg(last->className);
+            }
+            return QCoreApplication::translate("KCharSelectData", "%1 (removed)", "legacy Nerd Fonts glyph name").arg(last->className);
         }
         return QCoreApplication::translate("KCharSelectData", "<Private Use>");
     } else if ((c >= 0xF900 && c <= 0xFAFF) || (c >= 0x2F800 && c <= 0x2FFFF)) {
@@ -427,17 +453,203 @@ int KCharSelectData::unicodeSectionCount()
     return count;
 }
 
-int KCharSelectData::nerdFontsSectionIndex()
+int KCharSelectData::sectionIndex(ExtraSection section)
 {
-    // sectionList() is "All", the Unicode sections, then "Nerd Fonts"
-    return unicodeSectionCount() + 1;
+    // sectionList() is "All", the Unicode sections, then the extra sections
+    return unicodeSectionCount() + 1 + int(section);
+}
+
+QString KCharSelectData::extraSectionName(ExtraSection section)
+{
+    switch (section) {
+    case ExtraSection::NerdFonts:
+        return QCoreApplication::translate("KCharSelectData", "Nerd Fonts", "KCharSelect section name");
+    case ExtraSection::Emoji:
+        return QCoreApplication::translate("KCharSelectData", "Emoji", "KCharSelect section name");
+    case ExtraSection::UnicodeVersions:
+        return QCoreApplication::translate("KCharSelectData", "Unicode Versions", "KCharSelect section name");
+    case ExtraSection::EmojiVersions:
+        return QCoreApplication::translate("KCharSelectData", "Emoji Versions", "KCharSelect section name");
+    case ExtraSection::NerdFontsReleases:
+        return QCoreApplication::translate("KCharSelectData", "Nerd Fonts Releases", "KCharSelect section name");
+    }
+    return QString();
+}
+
+const QList<KCharSelectData::ExtraBlock> &KCharSelectData::extraBlocks()
+{
+    static const QList<ExtraBlock> blocks = [] {
+        QList<ExtraBlock> blocks;
+        for (int set = 0; set < NerdFontsData::setCount(); ++set) {
+            blocks.append({ExtraSection::NerdFonts, set});
+        }
+        for (int group = 0; group < EmojiData::groupCount(); ++group) {
+            blocks.append({ExtraSection::Emoji, group});
+        }
+        // Versions newest first
+        for (int version = UnicodeVersions::count() - 1; version >= 0; --version) {
+            blocks.append({ExtraSection::UnicodeVersions, version});
+        }
+        for (int version = EmojiData::versionCount() - 1; version >= 0; --version) {
+            blocks.append({ExtraSection::EmojiVersions, version});
+        }
+        for (int release = NerdFontsData::releaseCount() - 1; release >= 0; --release) {
+            if (!NerdFontsData::arrivedIn(release).isEmpty()) {
+                blocks.append({ExtraSection::NerdFontsReleases, release});
+            }
+        }
+        blocks.append({ExtraSection::NerdFontsReleases, -1});
+        return blocks;
+    }();
+    return blocks;
+}
+
+int KCharSelectData::extraBlockIndex(ExtraSection section, int arg)
+{
+    const QList<ExtraBlock> &extras = extraBlocks();
+    for (int i = 0; i < extras.size(); ++i) {
+        if (extras.at(i).section == section && extras.at(i).arg == arg) {
+            return unicodeBlockCount() + i;
+        }
+    }
+    return -1;
+}
+
+int KCharSelectData::nerdFontsReleaseBlock(int release)
+{
+    return extraBlockIndex(ExtraSection::NerdFontsReleases, release);
+}
+
+int KCharSelectData::unicodeVersionBlock(int version)
+{
+    return extraBlockIndex(ExtraSection::UnicodeVersions, version);
+}
+
+int KCharSelectData::emojiVersionBlock(int version)
+{
+    return extraBlockIndex(ExtraSection::EmojiVersions, version);
+}
+
+int KCharSelectData::emojiGroupBlock(int group)
+{
+    return extraBlockIndex(ExtraSection::Emoji, group);
+}
+
+bool KCharSelectData::isCovered(uint c)
+{
+    return mapCodePointToDataBase(c) != 0xFFFF;
+}
+
+BlockLayout KCharSelectData::blockLayout(int block)
+{
+    BlockLayout layout;
+    if (!openDataFile() || block < 0) {
+        return layout;
+    }
+    if (block < unicodeBlockCount()) {
+        layout.chars = blockContents(block);
+        return layout;
+    }
+    const QList<ExtraBlock> &extras = extraBlocks();
+    const int extra = block - unicodeBlockCount();
+    if (extra >= extras.size()) {
+        return layout;
+    }
+
+    // Adds a group whenever label changes
+    auto addLabeled = [&layout](uint c, const QString &label) {
+        if (layout.groups.isEmpty() || layout.groups.last().label != label) {
+            layout.groups.append({int(layout.chars.size()), label});
+        }
+        layout.chars.append(c);
+    };
+    // Sorts by label (keeping code point order within one), then adds
+    auto addSortedByLabel = [&addLabeled](const QList<uint> &chars, const std::function<QString(uint)> &labelOf) {
+        QList<std::pair<QString, uint>> labeled;
+        for (uint c : chars) {
+            labeled.append({labelOf(c), c});
+        }
+        std::stable_sort(labeled.begin(), labeled.end(), [](const auto &a, const auto &b) {
+            return QString::localeAwareCompare(a.first, b.first) < 0;
+        });
+        for (const auto &[label, c] : std::as_const(labeled)) {
+            addLabeled(c, label);
+        }
+    };
+
+    const ExtraBlock &info = extras.at(extra);
+    switch (info.section) {
+    case ExtraSection::NerdFonts:
+        layout.chars = NerdFontsData::setContents(info.arg);
+        break;
+    case ExtraSection::Emoji: {
+        layout.emoji = true;
+        const QList<uint> ids = EmojiData::idsInGroup(info.arg);
+        for (uint id : ids) {
+            addLabeled(id, subgroupLabel(EmojiData::subgroup(EmojiData::indexOf(id))));
+        }
+        break;
+    }
+    case ExtraSection::UnicodeVersions: {
+        // Only what the database covers, without private use, surrogates and noncharacters
+        const QList<uint> chars = UnicodeVersions::addedIn(info.arg);
+        for (uint c : chars) {
+            if (!isCovered(c) || (c & 0xFFFE) == 0xFFFE || (c >= 0xFDD0 && c <= 0xFDEF)) {
+                continue;
+            }
+            const QChar::Category cat = category(c);
+            if (cat == QChar::Other_PrivateUse || cat == QChar::Other_Surrogate) {
+                continue;
+            }
+            addLabeled(c, blockName(blockIndex(c)));
+        }
+        break;
+    }
+    case ExtraSection::EmojiVersions: {
+        layout.emoji = true;
+        const QList<uint> ids = EmojiData::idsInVersion(info.arg);
+        for (uint id : ids) {
+            const int index = EmojiData::indexOf(id);
+            addLabeled(id, EmojiData::groupName(EmojiData::group(index)));
+        }
+        break;
+    }
+    case ExtraSection::NerdFontsReleases:
+        if (info.arg >= 0) {
+            addSortedByLabel(NerdFontsData::arrivedIn(info.arg), [](uint c) {
+                return NerdFontsData::setName(NerdFontsData::primarySet(c));
+            });
+        } else {
+            addSortedByLabel(NerdFontsData::vacated(), [](uint c) {
+                // Label by the last name that was there
+                const QList<NerdFontsData::HistoryEntry> history = NerdFontsData::historyAt(c);
+                const auto last = std::max_element(history.cbegin(), history.cend(), [](const auto &a, const auto &b) {
+                    return a.last < b.last;
+                });
+                return last == history.cend() ? QString() : NerdFontsData::setNameForClass(last->className);
+            });
+        }
+        break;
+    }
+    return layout;
+}
+
+QString KCharSelectData::subgroupLabel(int subgroup)
+{
+    // "face-smiling" -> "Face smiling"
+    QString label = EmojiData::subgroupName(subgroup);
+    label.replace(QLatin1Char('-'), QLatin1Char(' '));
+    if (!label.isEmpty()) {
+        label[0] = label[0].toUpper();
+    }
+    return label;
 }
 
 int KCharSelectData::preferredBlockIndex(uint c)
 {
     const int set = NerdFontsData::primarySet(c);
     if (set >= 0) {
-        return unicodeBlockCount() + set;
+        return extraBlockIndex(ExtraSection::NerdFonts, set);
     }
     return blockIndex(c);
 }
@@ -446,6 +658,11 @@ int KCharSelectData::blockIndex(uint c)
 {
     if (!openDataFile()) {
         return 0;
+    }
+
+    // NerdCharSelect: emoji sequences live in their emoji group
+    if (EmojiData::isSequenceId(c)) {
+        return extraBlockIndex(ExtraSection::Emoji, EmojiData::group(EmojiData::indexOf(c)));
     }
 
     // NerdCharSelect: U+E000..U+EFFF is left out of the database, which made these
@@ -481,7 +698,9 @@ int KCharSelectData::sectionIndex(int block)
     }
 
     if (block >= unicodeBlockCount()) {
-        return nerdFontsSectionIndex();
+        const QList<ExtraBlock> &extras = extraBlocks();
+        const int extra = block - unicodeBlockCount();
+        return extra < extras.size() ? sectionIndex(extras.at(extra).section) : 0;
     }
 
     const uchar *data = reinterpret_cast<const uchar *>(dataFile.constData());
@@ -506,7 +725,33 @@ QString KCharSelectData::blockName(int index)
     }
 
     if (index >= unicodeBlockCount()) {
-        return NerdFontsData::setName(index - unicodeBlockCount());
+        const QList<ExtraBlock> &extras = extraBlocks();
+        const int extra = index - unicodeBlockCount();
+        if (extra >= extras.size()) {
+            return QString();
+        }
+        const ExtraBlock &info = extras.at(extra);
+        switch (info.section) {
+        case ExtraSection::NerdFonts:
+            return NerdFontsData::setName(info.arg);
+        case ExtraSection::Emoji:
+            return EmojiData::groupName(info.arg);
+        case ExtraSection::UnicodeVersions:
+            return QCoreApplication::translate("KCharSelectData", "Unicode %1", "block of characters added in a Unicode version").arg(UnicodeVersions::name(info.arg));
+        case ExtraSection::EmojiVersions:
+            return QCoreApplication::translate("KCharSelectData", "Emoji %1", "block of emoji added in an emoji version").arg(EmojiData::versionName(info.arg));
+        case ExtraSection::NerdFontsReleases:
+            if (info.arg < 0) {
+                return QCoreApplication::translate("KCharSelectData", "No Longer in Nerd Fonts", "block of removed Nerd Fonts glyphs");
+            }
+            if (info.arg == 0) {
+                return QCoreApplication::translate("KCharSelectData", "Nerd Fonts %1 or Earlier (%2)", "oldest Nerd Fonts release with a glyph list; release date")
+                    .arg(NerdFontsData::releaseVersion(info.arg), NerdFontsData::releaseDate(info.arg).toString(Qt::ISODate));
+            }
+            return QCoreApplication::translate("KCharSelectData", "Nerd Fonts %1 (%2)", "Nerd Fonts release; release date")
+                .arg(NerdFontsData::releaseVersion(info.arg), NerdFontsData::releaseDate(info.arg).toString(Qt::ISODate));
+        }
+        return QString();
     }
 
     const uchar *udata = reinterpret_cast<const uchar *>(dataFile.constData());
@@ -533,8 +778,8 @@ QString KCharSelectData::sectionName(int index)
     if (!openDataFile()) {
         return QString();
     }
-    if (index == nerdFontsSectionIndex()) {
-        return QCoreApplication::translate("KCharSelectData", "Nerd Fonts", "KCharSelect section name");
+    if (index > unicodeSectionCount()) {
+        return extraSectionName(ExtraSection(index - unicodeSectionCount() - 1));
     }
 
     index -= 1;
@@ -750,6 +995,10 @@ QStringList KCharSelectData::unihanInfo(uint c)
 
 QChar::Category KCharSelectData::category(uint c)
 {
+    // NerdCharSelect: an emoji sequence is a symbol as a whole
+    if (EmojiData::isSequenceId(c)) {
+        return QChar::Symbol_Other;
+    }
     if (!openDataFile()) {
         return QChar::category(c);
     }
@@ -846,7 +1095,13 @@ QString KCharSelectData::display(uint c, const QFont &font)
         return QLatin1String("<b>") + QCoreApplication::translate("KCharSelectData", "Non-printable") + QLatin1String("</b>");
     } else {
         QString s = QLatin1String("<font size=\"+4\" face=\"") + font.family() + QLatin1String("\">");
-        if (isCombining(c)) {
+        if (EmojiData::isSequenceId(c)) {
+            // NerdCharSelect: every code point of an emoji sequence
+            const QList<uint> codePoints = EmojiData::codePoints(EmojiData::indexOf(c));
+            for (uint cp : codePoints) {
+                s += QLatin1String("&#") + QString::number(cp) + QLatin1Char(';');
+            }
+        } else if (isCombining(c)) {
             s += displayCombining(c);
         } else {
             s += QLatin1String("&#") + QString::number(c) + QLatin1Char(';');
@@ -945,6 +1200,19 @@ QList<uint> KCharSelectData::find(const QString &needle)
     QSet<uint> result;
 
     QList<uint> returnRes;
+
+    // NerdCharSelect: a pasted emoji sequence finds itself, then its code points
+    const int emoji = EmojiData::indexOfText(needle.trimmed());
+    if (emoji != -1 && EmojiData::isSequenceId(EmojiData::id(emoji))) {
+        returnRes.append(EmojiData::id(emoji));
+        const QList<uint> codePoints = EmojiData::codePoints(emoji);
+        for (uint c : codePoints) {
+            if (!returnRes.contains(c)) {
+                returnRes.append(c);
+            }
+        }
+        return returnRes;
+    }
     QString simplified = needle.length() > 1 ? needle.simplified() : needle;
     QStringList searchStrings;
 
@@ -1006,6 +1274,7 @@ QList<uint> KCharSelectData::find(const QString &needle)
     for (const QString &s : std::as_const(searchStrings)) {
         QSet<uint> partResult = getMatchingChars(s.toLower());
         partResult.unite(NerdFontsData::findPrefix(s)); // NerdCharSelect
+        partResult.unite(EmojiData::findPrefix(s)); // NerdCharSelect
         if (firstSubString) {
             result = partResult;
             firstSubString = false;

@@ -17,6 +17,7 @@ using namespace Qt::Literals::StringLiterals;
 
 #include "nerdcharselect_version.h"
 #include "kcharselectdia.h"
+#include "charselect/emojidata_p.h"
 #include "charselect/nerdfontsdata_p.h"
 
 int main(int argc, char **argv)
@@ -47,8 +48,24 @@ int main(int argc, char **argv)
                            NerdCharSelect::NerdFontsData::version(),
                            u"https://www.nerdfonts.com"_s,
                            KAboutLicense::MIT);
+    aboutData.addComponent(i18n("Unicode data"),
+                           i18n("Character versions (Unicode %1), emoji (Emoji %2) and emoji keywords (CLDR %3), under the Unicode License v3",
+                                NerdCharSelect::UnicodeVersions::version(),
+                                NerdCharSelect::EmojiData::version(),
+                                NerdCharSelect::EmojiData::cldrVersion()),
+                           NerdCharSelect::UnicodeVersions::version(),
+                           u"https://www.unicode.org"_s,
+                           KAboutLicense::Custom);
+    aboutData.addComponent(i18n("Nerd Fonts history"),
+                           i18n("Glyph names and code points of every Nerd Fonts release from %1 to %2",
+                                NerdCharSelect::NerdFontsData::releaseVersion(0),
+                                NerdCharSelect::NerdFontsData::version()),
+                           NerdCharSelect::NerdFontsData::version(),
+                           u"https://github.com/ryanoasis/nerd-fonts"_s,
+                           KAboutLicense::MIT);
     aboutData.addComponent(i18n("KCharSelect widget"),
-                           i18n("Character table, search and Unicode data from KDE Frameworks KWidgetsAddons"),
+                           i18n("Character table and search from KDE Frameworks KWidgetsAddons, with its Unicode %1 character names",
+                                NerdCharSelect::UnicodeVersions::version()),
                            u"6.24.0"_s,
                            u"https://invent.kde.org/frameworks/kwidgetsaddons"_s,
                            KAboutLicense::LGPL_V2);

@@ -111,6 +111,89 @@ private Q_SLOTS:
         QVERIFY(NerdFontsData::findPrefix(QStringLiteral("mdi")).contains(0xF0035));
     }
 
+    void releases()
+    {
+        QCOMPARE(NerdFontsData::releaseCount(), 22); // 1.1.0 to 3.5.1
+        QCOMPARE(NerdFontsData::releaseVersion(0), QStringLiteral("1.1.0"));
+        QCOMPARE(NerdFontsData::releaseVersion(NerdFontsData::releaseCount() - 1), NerdFontsData::version());
+        QCOMPARE(NerdFontsData::releaseDate(NerdFontsData::releaseIndex(QStringLiteral("3.3.0"))), QDate(2024, 11, 18));
+        QCOMPARE(NerdFontsData::releaseVersion(-1), QString());
+
+        QCOMPARE(NerdFontsData::releaseIndex(QStringLiteral("v3.2.1")), NerdFontsData::releaseIndex(QStringLiteral("3.2.1")));
+        QVERIFY(NerdFontsData::releaseIndex(QStringLiteral("3.2.1")) > 0);
+        QCOMPARE(NerdFontsData::releaseIndex(QStringLiteral("3.2.2")), -1);
+        QCOMPARE(NerdFontsData::releaseIndex(QStringLiteral("junk")), -1);
+        QCOMPARE(NerdFontsData::releaseAtOrBefore(QStringLiteral("3.2.2")), NerdFontsData::releaseIndex(QStringLiteral("3.2.1")));
+        QCOMPARE(NerdFontsData::releaseAtOrBefore(QStringLiteral("3.2")), NerdFontsData::releaseIndex(QStringLiteral("3.2.0")));
+        QCOMPARE(NerdFontsData::releaseAtOrBefore(QStringLiteral("3.1.9")), NerdFontsData::releaseIndex(QStringLiteral("3.1.1")));
+        QCOMPARE(NerdFontsData::releaseAtOrBefore(QStringLiteral("9.0.0")), NerdFontsData::releaseCount() - 1);
+        QCOMPARE(NerdFontsData::releaseAtOrBefore(QStringLiteral("1.0.0")), -1);
+    }
+
+    void history()
+    {
+        const int v321 = NerdFontsData::releaseIndex(QStringLiteral("3.2.1"));
+        const int v330 = NerdFontsData::releaseIndex(QStringLiteral("3.3.0"));
+        const int latest = NerdFontsData::releaseCount() - 1;
+
+        // nf-dev-github moved from U+E70A to U+E709 in 3.3.0
+        const auto github = NerdFontsData::historyOf(QStringLiteral("nf-dev-github"));
+        QCOMPARE(github.size(), 2);
+        QCOMPARE(github[0].codePoint, 0xE70Au);
+        QCOMPARE(github[0].first, 0);
+        QCOMPARE(github[0].last, v321);
+        QCOMPARE(github[1].codePoint, 0xE709u);
+        QCOMPARE(github[1].first, v330);
+        QCOMPARE(github[1].last, latest);
+        QCOMPARE(NerdFontsData::historyOf(QStringLiteral("dev-github")).size(), 2); // prefix optional
+        QCOMPARE(NerdFontsData::firstRelease(QStringLiteral("nf-dev-github")), 0);
+        QCOMPARE(NerdFontsData::firstRelease(QStringLiteral("nf-md-github")), NerdFontsData::releaseIndex(QStringLiteral("2.3.0")));
+        QCOMPARE(NerdFontsData::firstRelease(QStringLiteral("nf-zz-nothing")), -1);
+
+        QCOMPARE(NerdFontsData::classNamesIn(0xE70A, v321), QStringList{QStringLiteral("nf-dev-github")});
+        QCOMPARE(NerdFontsData::classNamesIn(0xE70A, latest), QStringList{QStringLiteral("nf-dev-algolia")});
+        QVERIFY(NerdFontsData::historyAt(0xE70A).size() >= 1);
+        QCOMPARE(NerdFontsData::historyAt(0xE70A).first().className, QStringLiteral("nf-dev-github"));
+
+        // nf-mdi-apple was in 2.0.0 to 3.0.0
+        QCOMPARE(NerdFontsData::classNamesIn(0xF534, NerdFontsData::releaseIndex(QStringLiteral("2.3.3"))), QStringList{QStringLiteral("nf-mdi-apple")});
+        QVERIFY(NerdFontsData::classNamesIn(0xF534, NerdFontsData::releaseIndex(QStringLiteral("1.2.0"))).isEmpty());
+        QVERIFY(NerdFontsData::classNamesIn(0xF534, latest).isEmpty());
+
+        QVERIFY(NerdFontsData::arrivedIn(v330).contains(0xE709));
+        QVERIFY(!NerdFontsData::arrivedIn(v330).contains(0xF02A4));
+        QVERIFY(NerdFontsData::arrivedIn(NerdFontsData::releaseIndex(QStringLiteral("2.3.0"))).contains(0xF02A4));
+        const QList<uint> vacated = NerdFontsData::vacated();
+        QVERIFY(vacated.contains(0xF900)); // nf-mdi-pig, now a CJK compatibility ideograph
+        QVERIFY(!vacated.contains(0xE709));
+        QVERIFY(std::is_sorted(vacated.cbegin(), vacated.cend()));
+
+        QCOMPARE(NerdFontsData::setNameForClass(QStringLiteral("nf-dev-github")), QStringLiteral("Devicons"));
+        QCOMPARE(NerdFontsData::setNameForClass(QStringLiteral("nf-mdi-apple")), QStringLiteral("Material Design Icons (legacy nf-mdi)"));
+    }
+
+    void versionFromNameTable()
+    {
+        // A 'name' table with a Windows (UTF-16BE) record for name ID 5
+        auto table = [](const QString &version) -> QByteArray {
+            QByteArray utf16;
+            for (QChar ch : version) {
+                utf16.append(char(ch.unicode() >> 8)).append(char(ch.unicode() & 0xFF));
+            }
+            auto u16 = [](int v) {
+                QByteArray bytes;
+                bytes.append(char(v >> 8)).append(char(v & 0xFF));
+                return bytes;
+            };
+            return u16(0) + u16(1) + u16(6 + 12) + u16(3) + u16(1) + u16(0x409) + u16(5) + u16(utf16.size()) + u16(0) + utf16;
+        };
+        QCOMPARE(NerdFontsData::versionFromNameTable(table(QStringLiteral("Version 1.0 2000-03-28;Nerd Fonts 3.5.1"))), QStringLiteral("3.5.1"));
+        QCOMPARE(NerdFontsData::versionFromNameTable(table(QStringLiteral("Version 2.0;Nerd Fonts v2.1.0"))), QStringLiteral("2.1.0"));
+        QCOMPARE(NerdFontsData::versionFromNameTable(table(QStringLiteral("Version 2.0"))), QString());
+        QCOMPARE(NerdFontsData::versionFromNameTable(QByteArray()), QString());
+        QCOMPARE(NerdFontsData::versionFromNameTable(table(QStringLiteral("Version 1.0;Nerd Fonts 3.5.1")).left(20)), QString()); // truncated
+    }
+
     void preferredFontFamily()
     {
         using F = QStringList;
@@ -141,8 +224,15 @@ private Q_SLOTS:
     {
         KCharSelectData data;
         const QStringList sections = data.sectionList();
-        QCOMPARE(sections.last(), QStringLiteral("Nerd Fonts"));
-        const int nerdSection = sections.size() - 1;
+        // After the Unicode sections: Nerd Fonts, Emoji and the version sections
+        QCOMPARE(sections.mid(sections.size() - 5),
+                 (QStringList{QStringLiteral("Nerd Fonts"),
+                              QStringLiteral("Emoji"),
+                              QStringLiteral("Unicode Versions"),
+                              QStringLiteral("Emoji Versions"),
+                              QStringLiteral("Nerd Fonts Releases")}));
+        const int nerdSection = sections.size() - 5;
+        QCOMPARE(data.sectionIndex(KCharSelectData::ExtraSection::NerdFonts), nerdSection);
         QCOMPARE(data.sectionName(nerdSection), QStringLiteral("Nerd Fonts"));
 
         const QList<int> blocks = data.sectionContents(nerdSection);
@@ -170,6 +260,9 @@ private Q_SLOTS:
         QCOMPARE(data.name(0xF534), QStringLiteral("nf-mdi-apple (removed)"));
         QCOMPARE(data.name(0xF500), NerdFontsData::primaryClassName(0xF500)); // current glyph wins over the legacy one
         QCOMPARE(data.name(0xF900), QStringLiteral("CJK COMPATIBILITY IDEOGRAPH-F900"));
+        // In 3.3.0, nf-dev-github moved from U+E70A to U+E709 and nf-dev-algolia took its place
+        QCOMPARE(data.name(0xE70A), QStringLiteral("nf-dev-algolia"));
+        QCOMPARE(data.name(0xE709), QStringLiteral("nf-dev-github"));
         QCOMPARE(data.block(0xF02A4), QStringLiteral("Supplementary Private Use Area-A"));
         QCOMPARE(data.block(0xEB99), QStringLiteral("Private Use Area"));
         QCOMPARE(data.block(0xF8FF), QStringLiteral("Private Use Area"));

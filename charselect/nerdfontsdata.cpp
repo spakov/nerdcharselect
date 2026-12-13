@@ -5,6 +5,7 @@
 
 #include "nerdfontsdata_p.h"
 
+#include <QHash>
 #include <QMap>
 #include <QRegularExpression>
 
@@ -27,6 +28,20 @@ struct LegacyEntry {
     quint32 nameOffset;
     char32_t replacement;
 };
+struct Release {
+    const char *version;
+    const char *date;
+};
+struct PrefixSet {
+    const char *prefix;
+    const char *set;
+};
+struct HistoryEntry {
+    char32_t codePoint;
+    quint32 nameOffset;
+    quint8 first;
+    quint8 last;
+};
 }
 
 } // namespace NerdCharSelect
@@ -41,6 +56,74 @@ using namespace NerdFontsGenerated;
 namespace
 {
 constexpr int kSetCount = int(std::size(kSets));
+constexpr int kReleaseCount = int(std::size(kReleases));
+constexpr int kLatestRelease = kReleaseCount - 1;
+
+QString className(quint32 nameOffset)
+{
+    return QLatin1String("nf-") + QLatin1String(kNames + nameOffset);
+}
+
+NerdFontsData::HistoryEntry toHistoryEntry(const NerdFontsGenerated::HistoryEntry &entry)
+{
+    return {className(entry.nameOffset), uint(entry.codePoint), entry.first, entry.last};
+}
+
+// Range of kHistory entries for a code point (kHistory is sorted by code point)
+std::pair<const NerdFontsGenerated::HistoryEntry *, const NerdFontsGenerated::HistoryEntry *> historyFor(uint c)
+{
+    return std::equal_range(std::begin(kHistory), std::end(kHistory), c, [](const auto &a, const auto &b) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(a)>, NerdFontsGenerated::HistoryEntry>) {
+            return a.codePoint < b;
+        } else {
+            return a < b.codePoint;
+        }
+    });
+}
+
+// Name (without "nf-") -> indexes into kHistory
+const QHash<QByteArray, QList<int>> &historyByName()
+{
+    static const QHash<QByteArray, QList<int>> index = [] {
+        QHash<QByteArray, QList<int>> index;
+        for (int i = 0; i < int(std::size(kHistory)); ++i) {
+            index[QByteArray(kNames + kHistory[i].nameOffset)].append(i);
+        }
+        return index;
+    }();
+    return index;
+}
+
+QByteArray stripPrefix(const QString &className)
+{
+    QString name = className;
+    if (name.startsWith(QLatin1String("nf-"))) {
+        name.remove(0, 3);
+    }
+    return name.toLatin1();
+}
+
+QList<int> parseVersion(const QString &version)
+{
+    QString v = version.trimmed();
+    if (v.startsWith(QLatin1Char('v')) || v.startsWith(QLatin1Char('V'))) {
+        v.remove(0, 1);
+    }
+    QList<int> parts;
+    const QStringList fields = v.split(QLatin1Char('.'));
+    for (const QString &field : fields) {
+        bool ok = false;
+        const int n = field.toInt(&ok);
+        if (!ok || n < 0) {
+            return {};
+        }
+        parts.append(n);
+    }
+    while (parts.size() < 3) {
+        parts.append(0);
+    }
+    return parts;
+}
 
 // Range of kGlyphs entries for a code point (kGlyphs is sorted by code point)
 std::pair<const GlyphEntry *, const GlyphEntry *> entriesFor(uint c)
@@ -201,6 +284,175 @@ QList<NerdFontsData::LegacyGlyph> NerdFontsData::legacyReplacedBy(uint c)
         }
     }
     return result;
+}
+
+int NerdFontsData::releaseCount()
+{
+    return kReleaseCount;
+}
+
+QString NerdFontsData::releaseVersion(int release)
+{
+    if (release < 0 || release >= kReleaseCount) {
+        return QString();
+    }
+    return QString::fromLatin1(kReleases[release].version);
+}
+
+QDate NerdFontsData::releaseDate(int release)
+{
+    if (release < 0 || release >= kReleaseCount) {
+        return QDate();
+    }
+    return QDate::fromString(QString::fromLatin1(kReleases[release].date), Qt::ISODate);
+}
+
+int NerdFontsData::releaseIndex(const QString &version)
+{
+    const QList<int> wanted = parseVersion(version);
+    for (int i = 0; i < kReleaseCount; ++i) {
+        if (!wanted.isEmpty() && parseVersion(QString::fromLatin1(kReleases[i].version)) == wanted) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int NerdFontsData::releaseAtOrBefore(const QString &version)
+{
+    const QList<int> wanted = parseVersion(version);
+    if (wanted.isEmpty()) {
+        return -1;
+    }
+    int result = -1;
+    for (int i = 0; i < kReleaseCount; ++i) {
+        if (parseVersion(QString::fromLatin1(kReleases[i].version)) <= wanted) {
+            result = i;
+        }
+    }
+    return result;
+}
+
+QList<NerdFontsData::HistoryEntry> NerdFontsData::historyAt(uint c)
+{
+    QList<HistoryEntry> result;
+    const auto [begin, end] = historyFor(c);
+    for (auto it = begin; it != end; ++it) {
+        result.append(toHistoryEntry(*it));
+    }
+    return result;
+}
+
+QList<NerdFontsData::HistoryEntry> NerdFontsData::historyOf(const QString &className)
+{
+    QList<HistoryEntry> result;
+    const QList<int> rows = historyByName().value(stripPrefix(className));
+    for (int row : rows) {
+        result.append(toHistoryEntry(kHistory[row]));
+    }
+    std::sort(result.begin(), result.end(), [](const HistoryEntry &a, const HistoryEntry &b) {
+        return a.first < b.first;
+    });
+    return result;
+}
+
+int NerdFontsData::firstRelease(const QString &className)
+{
+    const QList<int> rows = historyByName().value(stripPrefix(className));
+    int first = -1;
+    for (int row : rows) {
+        if (first == -1 || kHistory[row].first < first) {
+            first = kHistory[row].first;
+        }
+    }
+    return first;
+}
+
+QStringList NerdFontsData::classNamesIn(uint c, int release)
+{
+    QStringList result;
+    const auto [begin, end] = historyFor(c);
+    for (auto it = begin; it != end; ++it) {
+        if (it->first <= release && release <= it->last) {
+            result.append(className(it->nameOffset));
+        }
+    }
+    result.sort();
+    return result;
+}
+
+QList<uint> NerdFontsData::arrivedIn(int release)
+{
+    QList<uint> result;
+    for (const auto &entry : kHistory) {
+        // The stretch that reaches the newest release is the glyph's current place
+        if (entry.last == kLatestRelease && entry.first == release && (result.isEmpty() || result.last() != entry.codePoint)) {
+            result.append(entry.codePoint);
+        }
+    }
+    return result;
+}
+
+QList<uint> NerdFontsData::vacated()
+{
+    QList<uint> result;
+    for (const auto &entry : kHistory) {
+        if (!contains(entry.codePoint) && (result.isEmpty() || result.last() != entry.codePoint)) {
+            result.append(entry.codePoint);
+        }
+    }
+    return result;
+}
+
+QString NerdFontsData::setNameForClass(const QString &className)
+{
+    const QByteArray name = stripPrefix(className);
+    const QByteArray prefix = name.left(name.indexOf('-'));
+    for (const PrefixSet &entry : kPrefixSets) {
+        if (prefix == entry.prefix) {
+            return QString::fromLatin1(entry.set);
+        }
+    }
+    return QString();
+}
+
+QString NerdFontsData::versionFromNameTable(const QByteArray &table)
+{
+    // OpenType 'name' table: format, count, string offset, then 12-byte records
+    // {platform, encoding, language, name ID, length, offset}. Name ID 5 is the version.
+    auto u16 = [&table](int pos) -> int {
+        if (pos < 0 || pos + 2 > table.size()) {
+            return -1;
+        }
+        return (uchar(table.at(pos)) << 8) | uchar(table.at(pos + 1));
+    };
+    static const QRegularExpression nerdFonts(QStringLiteral("Nerd Fonts v?(\\d+\\.\\d+(?:\\.\\d+)?)"));
+    const int count = u16(2);
+    const int storage = u16(4);
+    for (int i = 0; i < count; ++i) {
+        const int record = 6 + 12 * i;
+        const int platform = u16(record);
+        const int nameId = u16(record + 6);
+        const int length = u16(record + 8);
+        const int offset = u16(record + 10);
+        if (platform < 0 || nameId != 5 || length < 0 || offset < 0 || storage + offset + length > table.size()) {
+            continue;
+        }
+        const QByteArray raw = table.mid(storage + offset, length);
+        QString text;
+        if (platform == 1) { // Macintosh, Roman
+            text = QString::fromLatin1(raw);
+        } else { // Unicode and Windows: UTF-16BE
+            for (int j = 0; j + 1 < raw.size(); j += 2) {
+                text.append(QChar((uchar(raw.at(j)) << 8) | uchar(raw.at(j + 1))));
+            }
+        }
+        const QRegularExpressionMatch match = nerdFonts.match(text);
+        if (match.hasMatch()) {
+            return match.captured(1);
+        }
+    }
+    return QString();
 }
 
 QString NerdFontsData::preferredFontFamily(const QStringList &families)

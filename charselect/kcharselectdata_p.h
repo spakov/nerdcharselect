@@ -23,12 +23,25 @@ namespace NerdCharSelect
 
 typedef QMap<QString, QList<quint16>> Index;
 
+// NerdCharSelect: what a block shows, with optional labeled groups
+struct BlockLayout {
+    struct Group {
+        int start; // index into chars
+        QString label;
+    };
+    QList<uint> chars; // glyph IDs, see EmojiData
+    QList<Group> groups; // ascending by start; may be empty
+    bool emoji = false; // draw with the color emoji font
+};
+
 class KCharSelectData
 {
 public:
     QString formatCode(uint code, int length = 4, const QString &prefix = QStringLiteral("U+"), int base = 16);
 
     QList<uint> blockContents(int block);
+    // NerdCharSelect: blockContents() with group labels, e.g. emoji subgroups
+    BlockLayout blockLayout(int block);
     QList<int> sectionContents(int section);
 
     QStringList sectionList();
@@ -38,8 +51,23 @@ public:
     QString name(uint c);
 
     int blockIndex(uint c);
-    // NerdCharSelect: block to show c in, preferring its Nerd Fonts icon set
+    // NerdCharSelect: block to show c in, preferring its Nerd Fonts icon set or emoji group
     int preferredBlockIndex(uint c);
+    // NerdCharSelect: the sections after the Unicode ones
+    enum class ExtraSection {
+        NerdFonts,
+        Emoji,
+        UnicodeVersions,
+        EmojiVersions,
+        NerdFontsReleases,
+    };
+    int sectionIndex(ExtraSection section); // index in sectionList()
+    int nerdFontsReleaseBlock(int release); // block listing what arrived in a release, or -1
+    int unicodeVersionBlock(int version); // or -1
+    int emojiVersionBlock(int version); // or -1
+    int emojiGroupBlock(int group); // or -1
+    bool isCovered(uint c); // whether the database has c
+    static QString subgroupLabel(int subgroup); // "face-smiling" -> "Face smiling"
     int sectionIndex(int block);
 
     QString blockName(int index);
@@ -75,10 +103,16 @@ private:
     void appendToIndex(Index *index, quint16 unicode, const QString &s);
     Index createIndex(const QByteArray &dataFile);
 
-    // NerdCharSelect: the Nerd Fonts section and its blocks follow the Unicode ones
+    // NerdCharSelect: the extra sections and their blocks follow the Unicode ones
+    struct ExtraBlock {
+        ExtraSection section;
+        int arg; // icon set, emoji group, version or release; -1 for "no longer in Nerd Fonts"
+    };
+    const QList<ExtraBlock> &extraBlocks();
+    int extraBlockIndex(ExtraSection section, int arg); // block index, or -1
+    QString extraSectionName(ExtraSection section);
     int unicodeBlockCount();
     int unicodeSectionCount();
-    int nerdFontsSectionIndex(); // index in sectionList()
 
     quint16 mapCodePointToDataBase(uint code) const;
     uint mapDataBaseToCodePoint(quint16 code) const;

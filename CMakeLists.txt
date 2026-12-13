@@ -54,12 +54,36 @@ add_custom_command(
         ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/generate-nerdfonts-data.py
         ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/glyphnames.json
         ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/i_material.sh
+        ${CMAKE_CURRENT_SOURCE_DIR}/nerdfonts/history.tsv
         ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
     DEPENDS
         nerdfonts/generate-nerdfonts-data.py
         nerdfonts/glyphnames.json
         nerdfonts/i_material.sh
+        nerdfonts/history.tsv
     COMMENT "Generating Nerd Fonts glyph data"
+    VERBATIM
+)
+
+# Unicode ages, emoji and CLDR keywords (see unicode/README.md), compiled into the widget library
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/unicodedata_generated.inc
+    COMMAND Python3::Interpreter -I
+        ${CMAKE_CURRENT_SOURCE_DIR}/unicode/generate-unicode-data.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/unicode/DerivedAge.txt
+        ${CMAKE_CURRENT_SOURCE_DIR}/unicode/emoji-test.txt
+        ${CMAKE_CURRENT_SOURCE_DIR}/unicode/cldr-version.txt
+        ${CMAKE_CURRENT_SOURCE_DIR}/unicode/cldr-annotations-en.xml
+        ${CMAKE_CURRENT_SOURCE_DIR}/unicode/cldr-annotationsDerived-en.xml
+        ${CMAKE_CURRENT_BINARY_DIR}/unicodedata_generated.inc
+    DEPENDS
+        unicode/generate-unicode-data.py
+        unicode/DerivedAge.txt
+        unicode/emoji-test.txt
+        unicode/cldr-version.txt
+        unicode/cldr-annotations-en.xml
+        unicode/cldr-annotationsDerived-en.xml
+    COMMENT "Generating Unicode and emoji data"
     VERBATIM
 )
 
@@ -69,7 +93,10 @@ add_library(charselect STATIC
     charselect/nerdfontsdata_p.h
     charselect/charescapes.cpp
     charselect/charescapes.h
+    charselect/emojidata.cpp
+    charselect/emojidata_p.h
     ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
+    ${CMAKE_CURRENT_BINARY_DIR}/unicodedata_generated.inc
     charselect/kcharselect.cpp
     charselect/kcharselect.h
     charselect/kcharselect_p.h
@@ -146,6 +173,10 @@ if(BUILD_TESTING)
     )
     ecm_add_test(autotests/nerdfontsdata_test.cpp
         TEST_NAME nerdfontsdata_test
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+    ecm_add_test(autotests/emojidata_test.cpp
+        TEST_NAME emojidata_test
         LINK_LIBRARIES charselect Qt6::Test
     )
     ecm_add_test(autotests/charescapes_test.cpp

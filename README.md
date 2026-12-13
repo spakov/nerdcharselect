@@ -3,7 +3,9 @@
 A KDE character selector that understands [Nerd Fonts](https://www.nerdfonts.com).
 It is a fork of KDE's [KCharSelect](https://invent.kde.org/utilities/kcharselect).
 Alongside normal Unicode browsing, it identifies Private Use Area glyphs by
-their Nerd Fonts names (e.g. `nf-md-github`) and icon sets.
+their Nerd Fonts names (e.g. `nf-md-github`) and icon sets, browses emoji
+(including skin tone, flag and ZWJ sequences) in your color emoji font, and
+tracks which Unicode, emoji and Nerd Fonts version everything arrived in.
 
 Source and issues: <https://github.com/spakov/nerdcharselect>
 
@@ -17,6 +19,21 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
   `nf-mdi-*` glyphs removed in Nerd Fonts 3.0, with links to their replacements
 - Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape
   sequences (Python/C/Bash, JSON/JavaScript, Rust/Swift/Lua, UTF-8 bytes, CSS)
+- An "Emoji" section with one block per emoji group and a header row per
+  subgroup, drawn with your color emoji font. Emoji sequences are first-class:
+  select, copy, search (by CLDR name and keywords, or by pasting one) and bookmark them.
+  Emoji your emoji font can't draw as one glyph are dimmed.
+- Versions everywhere:
+  - The info panel says which Unicode version added a character, which emoji
+    version added an emoji, and which Nerd Fonts release added a glyph.
+  - Nerd Fonts history back to v1.1.0: where a glyph was before it moved, and
+    which names used to be at a code point (e.g. U+E70A was `nf-dev-github`
+    until 3.2.1 and is `nf-dev-algolia` since 3.3.0).
+  - The selected font's Nerd Fonts version is read from the font. Glyphs that
+    mean something else in that version are tinted, and the info panel says what
+    the font has there.
+  - "Unicode Versions", "Emoji Versions" and "Nerd Fonts Releases" sections list
+    what each version added, plus the code points that are no longer in Nerd Fonts.
 
 ## Building
 
@@ -27,6 +44,8 @@ Python 3 (to generate the Nerd Fonts data at build time).
 Glyphs are drawn with your installed fonts. On first start NerdCharSelect
 picks an installed Nerd Font (preferring the icon-only "Symbols Nerd Font
 Mono") and warns if there is none. Glyphs the selected font lacks are dimmed.
+Emoji are drawn with the first installed color emoji font of Noto Color Emoji,
+Twemoji, Apple Color Emoji, Segoe UI Emoji and a few others.
 
 ```sh
 cmake -B build -G Ninja
@@ -57,7 +76,10 @@ The `upstream` remote tracks https://invent.kde.org/utilities/kcharselect.
 - `charselect/`: the KCharSelect widget, vendored from KDE Frameworks
   KWidgetsAddons under LGPL-2.0-or-later, plus Unicode data under the Unicode
   License v3. See `charselect/UPSTREAM.md`.
-- `nerdfonts/glyphnames.json`: Nerd Fonts glyph names under the MIT License,
-  Copyright (c) 2014 Ryan L McIntyre. See `nerdfonts/README.md`.
+- `nerdfonts/glyphnames.json`, `nerdfonts/i_material.sh` and `nerdfonts/history.tsv`:
+  Nerd Fonts glyph names under the MIT License, Copyright (c) 2014 Ryan L McIntyre.
+  See `nerdfonts/README.md`.
+- `unicode/`: Unicode 18.0 ages, Emoji 18.0 data and CLDR 49 emoji keywords
+  under the Unicode License v3. No emoji images are included. See `unicode/README.md`.
 - Original KCharSelect authors and contributors are credited in the About dialog
   and in the git history.

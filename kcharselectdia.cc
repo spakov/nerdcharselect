@@ -37,7 +37,11 @@ using namespace Qt::Literals::StringLiterals;
 #include <KColorSchemeMenu>
 #include <KMessageWidget>
 
+#include "charselect/emojidata_p.h"
 #include "charselect/nerdfontsdata_p.h"
+
+using NerdCharSelect::EmojiData;
+using NerdCharSelect::glyphText;
 
 class KCharSelectBookmarkOwner : public KBookmarkOwner
 {
@@ -52,36 +56,55 @@ public:
 
     QString currentTitle() const override
     {
-        char32_t ucs4 = d->charSelect->currentCodePoint();
-        if (QChar::isPrint(ucs4)) {
-            return QString::fromUcs4(&ucs4, 1) + QLatin1Char(' ') + formatCodePoint(ucs4);
+        const uint id = d->charSelect->currentCodePoint();
+        const char32_t ucs4 = id;
+        if (EmojiData::isSequenceId(id) || QChar::isPrint(ucs4)) {
+            return glyphText(id) + QLatin1Char(' ') + formatCodePoints(id);
         } else {
-            return formatCodePoint(ucs4);
+            return formatCodePoints(id);
         }
     }
 
     QUrl currentUrl() const override
     {
-        return QUrl(formatCodePoint(d->charSelect->currentCodePoint()));
+        return QUrl(formatCodePoints(d->charSelect->currentCodePoint()));
     }
 
     void openBookmark(const KBookmark &bm, Qt::MouseButtons, Qt::KeyboardModifiers) override
     {
+        // NerdCharSelect: an emoji sequence is bookmarked as "U+1F44B+1F3FB"
         QString c = bm.url().toString(QUrl::PreferLocalFile | QUrl::RemoveScheme);
-        if (c.startsWith(QLatin1String("U+"))) {
-            uint uc = QStringView(c).mid(2).toUInt(nullptr, 16);
-            d->charSelect->setCurrentCodePoint(uc);
+        if (!c.startsWith(QLatin1String("U+"))) {
+            return;
+        }
+        const QStringList parts = c.mid(2).split(QLatin1Char('+'), Qt::SkipEmptyParts);
+        QList<uint> codePoints;
+        for (const QString &part : parts) {
+            codePoints.append(part.toUInt(nullptr, 16));
+        }
+        if (codePoints.size() == 1) {
+            d->charSelect->setCurrentCodePoint(codePoints.first());
+        } else if (codePoints.size() > 1) {
+            const int emoji = EmojiData::indexOfText(QString::fromUcs4(reinterpret_cast<const char32_t *>(codePoints.constData()), codePoints.size()));
+            if (emoji != -1) {
+                d->charSelect->setCurrentCodePoint(EmojiData::id(emoji));
+            }
         }
     }
 
 private:
-    static QString formatCodePoint(uint ucs4)
+    static QString formatCodePoints(uint id)
     {
-        QString c = QString::number(ucs4, 16).toUpper();
-        while (c.length() < 4) {
-            c.prepend(QLatin1Char('0'));
+        QStringList codes;
+        const QList<uint> codePoints = EmojiData::isSequenceId(id) ? EmojiData::codePoints(EmojiData::indexOf(id)) : QList<uint>{id};
+        for (uint ucs4 : codePoints) {
+            QString c = QString::number(ucs4, 16).toUpper();
+            while (c.length() < 4) {
+                c.prepend(QLatin1Char('0'));
+            }
+            codes.append(c);
         }
-        return u"U+"_s + c;
+        return u"U+"_s + codes.join(QLatin1Char('+'));
     }
 
 private:
@@ -107,6 +130,13 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     }
     vFont = gr.readEntry("selectedFont", defaultFont);
     vChr = gr.readEntry("char", 33);
+    // NerdCharSelect: emoji sequence IDs can change between versions, so sequences are saved as text
+    const int savedEmoji = EmojiData::indexOfText(gr.readEntry("emoji", QString()));
+    if (savedEmoji != -1) {
+        vChr = EmojiData::id(savedEmoji);
+    } else if (EmojiData::isSequenceId(vChr) || vChr > QChar::LastValidCodePoint) {
+        vChr = 33;
+    }
     _rtl = gr.readEntry("rtl", false);
 
     QWidget *mainWidget = new QWidget(this);
@@ -255,7 +285,13 @@ void KCharSelectDia::closeEvent(QCloseEvent *event)
     KConfigGroup gr = config->group(u"General"_s);
 
     gr.writeEntry("selectedFont", vFont);
-    gr.writeEntry("char", (uint)vChr);
+    if (EmojiData::isSequenceId(vChr)) {
+        gr.writeEntry("char", 33u);
+        gr.writeEntry("emoji", glyphText(vChr));
+    } else {
+        gr.writeEntry("char", (uint)vChr);
+        gr.deleteEntry("emoji");
+    }
     gr.writeEntry("rtl", _rtl);
 
     KXmlGuiWindow::closeEvent(event);
@@ -285,9 +321,10 @@ void KCharSelectDia::add(char32_t _chr)
 
     QString str = lined->text();
     const int pos = lined->cursorPosition();
-    str.insert(pos, QString::fromUcs4(&_chr, 1));
+    const QString text = glyphText(_chr); // NerdCharSelect: may be an emoji sequence
+    str.insert(pos, text);
     lined->setText(str);
-    lined->setCursorPosition(pos + QString::fromUcs4(&_chr, 1).size());
+    lined->setCursorPosition(pos + text.size());
 }
 
 //==================================================================
@@ -308,9 +345,8 @@ QString KCharSelectDia::stringToCopy()
         return lineEditText;
     }
 
-    // Fall back to the current character
-    QString character = QString::fromUcs4(&vChr, 1);
-    return character;
+    // Fall back to the current character (NerdCharSelect: or emoji sequence)
+    return glyphText(vChr);
 }
 
 //==================================================================
@@ -364,16 +400,15 @@ void KCharSelectDia::toClipHTML()
     QString str = stringToCopy();
     QClipboard *cb = QApplication::clipboard();
 
+    // NerdCharSelect: one entity per code point, not per UTF-16 unit, so emoji
+    // and other non-BMP characters don't become surrogate halves
     QString html;
-    QChar tempchar;
-    int i = 0;
-    const int inputLength = str.length();
-    for (i = 0; i < inputLength; ++i) {
-        tempchar = str.at(i);
-        if (tempchar.toLatin1() && ((tempchar.unicode() < 128) || (tempchar.unicode() >= 128 + 32))) {
-            html.append(str.at(i));
+    const QList<uint> codePoints = str.toUcs4();
+    for (uint c : codePoints) {
+        if (c < 256 && QChar(c).toLatin1() && (c < 128 || c >= 128 + 32)) {
+            html.append(QChar(c));
         } else {
-            html.append(QString::asprintf("&#x%x;", tempchar.unicode()));
+            html.append(QString::asprintf("&#x%x;", c));
         }
     }
     cb->setText(html);
