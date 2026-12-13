@@ -203,6 +203,12 @@ public:
     QFont currentFont() const;
 
     /*!
+     * NerdCharSelect: the color emoji font emoji are drawn with: the one set with
+     * setEmojiFontFamily(), or else the system's (fontconfig's "emoji" alias).
+     */
+    QString emojiFontFamily() const;
+
+    /*!
      * Returns a list of currently displayed characters. If characters outside the
      * Basic Multilingual Plane (BMP) can be selected, use displayedCodePoints
      * instead.
@@ -245,7 +251,18 @@ public Q_SLOTS:
      */
     void setCurrentFont(const QFont &font);
 
+    /*!
+     * NerdCharSelect: draw emoji with \a family; an empty string means the system's emoji font
+     */
+    void setEmojiFontFamily(const QString &family);
+
 Q_SIGNALS:
+    /*!
+     * NerdCharSelect: the emoji font was changed from the Fonts tab; \a family is
+     * empty for the system's emoji font
+     */
+    void emojiFontFamilyChanged(const QString &family);
+
     /*!
      * A new font is selected or the font size changed.
      *

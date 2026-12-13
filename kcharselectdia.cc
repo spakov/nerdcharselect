@@ -156,6 +156,18 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
 
     connect(charSelect, &KCharSelect::currentFontChanged, this, &KCharSelectDia::fontSelected);
 
+    // NerdCharSelect: the emoji font picked in the Fonts tab, if any
+    charSelect->setEmojiFontFamily(gr.readEntry("emojiFont", QString()));
+    connect(charSelect, &KCharSelect::emojiFontFamilyChanged, this, [](const QString &family) {
+        KConfigGroup group = KSharedConfig::openConfig()->group(u"General"_s);
+        if (family.isEmpty()) {
+            group.deleteEntry("emojiFont");
+        } else {
+            group.writeEntry("emojiFont", family);
+        }
+        group.sync();
+    });
+
     // NerdCharSelect: restore the sidebar and the pane sizes
     if (auto *splitter = charSelect->findChild<QSplitter *>(u"splitter"_s)) {
         const QByteArray state = gr.readEntry("splitter", QByteArray());

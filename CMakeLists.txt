@@ -1,6 +1,6 @@
 cmake_minimum_required (VERSION 3.16 FATAL_ERROR)
 
-project(nerdcharselect VERSION 0.1.0)
+project(nerdcharselect VERSION 0.9.0)
 
 set (QT_MIN_VERSION "6.7.0")
 set (KF_MIN_VERSION "6.6.0")
@@ -28,6 +28,12 @@ if(BUILD_TESTING)
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# Font formats, color fonts and per-character coverage for the Fonts tab. Optional:
+# without it, the Fonts tab shows what Qt knows (families, styles, monospace).
+include(FeatureSummary)
+find_package(Fontconfig)
+set_package_properties(Fontconfig PROPERTIES TYPE RECOMMENDED PURPOSE "Font details and character coverage in the Fonts tab")
 
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     Bookmarks
@@ -95,6 +101,8 @@ add_library(charselect STATIC
     charselect/charescapes.h
     charselect/emojidata.cpp
     charselect/emojidata_p.h
+    charselect/fontcatalog.cpp
+    charselect/fontcatalog_p.h
     ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
     ${CMAKE_CURRENT_BINARY_DIR}/unicodedata_generated.inc
     charselect/kcharselect.cpp
@@ -116,6 +124,12 @@ qt_add_resources(charselect "charselect-data"
 )
 target_include_directories(charselect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/charselect)
 target_link_libraries(charselect PUBLIC Qt6::Widgets)
+if(Fontconfig_FOUND)
+    target_link_libraries(charselect PRIVATE Fontconfig::Fontconfig)
+    target_compile_definitions(charselect PRIVATE HAVE_FONTCONFIG=1)
+else()
+    target_compile_definitions(charselect PRIVATE HAVE_FONTCONFIG=0)
+endif()
 
 add_executable(nerdcharselect)
 
@@ -177,6 +191,10 @@ if(BUILD_TESTING)
     )
     ecm_add_test(autotests/emojidata_test.cpp
         TEST_NAME emojidata_test
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+    ecm_add_test(autotests/fontcatalog_test.cpp
+        TEST_NAME fontcatalog_test
         LINK_LIBRARIES charselect Qt6::Test
     )
     ecm_add_test(autotests/charescapes_test.cpp
