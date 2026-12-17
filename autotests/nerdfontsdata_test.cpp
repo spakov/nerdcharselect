@@ -238,6 +238,57 @@ private Q_SLOTS:
         QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Hack Nerd Font"), F{QStringLiteral("Hack Nerd Font")}), QStringLiteral("Hack Nerd Font"));
     }
 
+    void variant()
+    {
+        using V = NerdFontsData::Variant;
+        QCOMPARE(NerdFontsData::variant(QStringLiteral("Monofur Nerd Font")), V::Default);
+        QCOMPARE(NerdFontsData::variant(QStringLiteral("Monofur Nerd Font Mono")), V::Mono);
+        QCOMPARE(NerdFontsData::variant(QStringLiteral("Monofur Nerd Font Propo")), V::Propo);
+        QCOMPARE(NerdFontsData::variant(QStringLiteral("Monofur")), V::None);
+        QCOMPARE(NerdFontsData::variant(QStringLiteral("Nerd Font Fans Sans")), V::None);
+    }
+
+    void fontInfo()
+    {
+        const QByteArray json = R"({"fonts": [
+            {"patchedName": "Hack", "unpatchedName": "Hack", "version": "3.003", "licenseId": "MIT",
+             "description": "Dotted zero, expands upon Bitstream Vera &amp; DejaVu"},
+            {"patchedName": "JetBrainsMono", "unpatchedName": "JetBrains Mono", "version": "2.304", "description": "JB"},
+            {"patchedName": "JetBrainsMonoNL", "unpatchedName": "JetBrains Mono NL", "version": "2.304", "description": "NL"},
+            {"unpatchedName": "no patched name"}
+        ]})";
+        const QList<NerdFontsData::FontInfo> infos = NerdFontsData::parseFontInfo(json);
+        QCOMPARE(infos.size(), 3);
+        QCOMPARE(infos.first().description, QStringLiteral("Dotted zero, expands upon Bitstream Vera & DejaVu"));
+        QCOMPARE(infos.first().licenseId, QStringLiteral("MIT"));
+
+        auto find = [&infos](const char *family) {
+            const auto info = NerdFontsData::findFontInfo(QString::fromLatin1(family), infos);
+            return info ? info->patchedName : QString();
+        };
+        QCOMPARE(find("Hack Nerd Font Propo"), QStringLiteral("Hack"));
+        QCOMPARE(find("JetBrainsMono Nerd Font"), QStringLiteral("JetBrainsMono"));
+        QCOMPARE(find("JetBrainsMonoNL Nerd Font Mono"), QStringLiteral("JetBrainsMonoNL"));
+        QCOMPARE(find("JetBrainsMonoXX Nerd Font"), QStringLiteral("JetBrainsMono")); // longest prefix
+        QCOMPARE(find("Hack"), QString()); // not patched
+        QCOMPARE(find("Unknown Nerd Font"), QString());
+        QCOMPARE(NerdFontsData::parseFontInfo("not json").size(), 0);
+
+        // The bundled fonts.json
+        const auto monofur = NerdFontsData::fontInfo(QStringLiteral("Monofur Nerd Font Mono"));
+        QVERIFY(monofur);
+        QCOMPARE(monofur->unpatchedName, QStringLiteral("Monofur"));
+        QVERIFY(!monofur->description.isEmpty());
+        QVERIFY(NerdFontsData::fontInfo(QStringLiteral("Symbols Nerd Font")));
+    }
+
+    void upstreamVersion()
+    {
+        QCOMPARE(NerdFontsData::upstreamVersion(QStringLiteral("Version 1.0 2000-03-28;Nerd Fonts 3.5.1")), QStringLiteral("Version 1.0 2000-03-28"));
+        QCOMPARE(NerdFontsData::upstreamVersion(QStringLiteral("Version 2.304")), QString());
+        QCOMPARE(NerdFontsData::upstreamVersion(QStringLiteral(";Nerd Fonts 3.5.1")), QString());
+    }
+
     void findPrefix()
     {
         const QSet<uint> github = NerdFontsData::findPrefix(QStringLiteral("GitHub"));

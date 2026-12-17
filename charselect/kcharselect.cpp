@@ -223,6 +223,7 @@ public:
     QStandardItemModel *fontModel = nullptr;
     QSortFilterProxyModel *fontFilter = nullptr;
     QLabel *fontCountLabel = nullptr;
+    QTextBrowser *fontInfo = nullptr; // about the font picked in the Fonts tab
     QHash<QString, QStandardItem *> fontItems; // by family name
     QAction *filterColor = nullptr;
     QAction *filterMono = nullptr;
@@ -278,6 +279,7 @@ public:
     void fontContextMenu(const QPoint &pos);
     void sidebarTabChanged(int tab);
     void showFontsWithGlyph();
+    void showFontInfo(const QString &family, const QString &style);
     void setEmojiFontFamily(const QString &family, bool notify);
 };
 
@@ -1999,6 +2001,168 @@ QString fontTooltip(const FontCatalog::Family &family, const FontCatalog::Face *
     }
     return tip;
 }
+
+// NerdCharSelect: the Fonts tab's info panel: what Nerd Fonts says about a
+// patched font, what the font says about itself, and its OpenType features
+QString fontInfoHtml(const QString &familyName, const QString &style)
+{
+    auto tr = [](const char *text) {
+        return QCoreApplication::translate("KCharSelect", text);
+    };
+    auto heading = [](const QString &text) -> QString {
+        return QLatin1String("<p><b>") + text.toHtmlEscaped() + QLatin1String("</b></p>");
+    };
+    auto link = [](const QString &url) -> QString {
+        const QString escaped = url.toHtmlEscaped();
+        if (url.startsWith(QLatin1String("http://")) || url.startsWith(QLatin1String("https://"))) {
+            return QLatin1String("<a href=\"") + escaped + QLatin1String("\">") + escaped + QLatin1String("</a>");
+        }
+        return escaped;
+    };
+    // "Version 1.0" -> "1.0"
+    auto bareVersion = [](const QString &version) -> QString {
+        return version.startsWith(QLatin1String("Version "), Qt::CaseInsensitive) ? version.mid(8).trimmed() : version;
+    };
+    auto item = [](const QString &label, const QString &html) -> QString {
+        return QLatin1String("<li>") + label.toHtmlEscaped() + QLatin1String(": ") + html + QLatin1String("</li>");
+    };
+
+    QFont font(familyName);
+    if (!style.isEmpty()) {
+        font.setStyleName(style);
+    }
+    const QRawFont raw = QRawFont::fromFont(font);
+    const QHash<int, QString> names = raw.isValid() ? FontCatalog::nameStrings(raw.fontTable("name")) : QHash<int, QString>();
+
+    QString html = QLatin1String("<p><b>") + familyName.toHtmlEscaped() + QLatin1String("</b>");
+    if (!style.isEmpty()) {
+        html += QLatin1Char(' ') + style.toHtmlEscaped();
+    }
+    html += QLatin1String("</p>");
+
+    // A sample in the font itself: its own sample text if it has one
+    QString sample = names.value(FontCatalog::SampleText);
+    if (sample.isEmpty()) {
+        sample = tr("Sphinx of black quartz, judge my vow. 0O 1lI {}[] -> !=");
+    }
+    QString css = QLatin1String("font-family: '") + familyName.toHtmlEscaped().remove(QLatin1Char('\'')) + QLatin1String("'; font-size: large;");
+    if (!style.isEmpty()) {
+        const QFontInfo info(font);
+        css += QStringLiteral(" font-weight: %1;").arg(info.weight());
+        if (info.italic()) {
+            css += QLatin1String(" font-style: italic;");
+        }
+    }
+    html += QLatin1String("<p style=\"") + css + QLatin1String("\">") + sample.toHtmlEscaped() + QLatin1String("</p>");
+
+    // Nerd Fonts: the patched font's description and what its variant means
+    const NerdFontsData::Variant variant = NerdFontsData::variant(familyName);
+    if (variant != NerdFontsData::Variant::None) {
+        html += heading(tr("Nerd Fonts"));
+        html += QLatin1String("<ul>");
+        const std::optional<NerdFontsData::FontInfo> info = NerdFontsData::fontInfo(familyName);
+        if (info && !info->description.isEmpty()) {
+            html += QLatin1String("<li><i>") + info->description.toHtmlEscaped() + QLatin1String("</i></li>");
+        }
+        const QString versionString = names.value(FontCatalog::Version);
+        const QString nerdVersion = raw.isValid() ? NerdFontsData::versionFromNameTable(raw.fontTable("name")) : QString();
+        QString upstream = bareVersion(NerdFontsData::upstreamVersion(versionString));
+        if (upstream.isEmpty() && info) {
+            upstream = info->version;
+        }
+        if (info && !nerdVersion.isEmpty()) {
+            html += QLatin1String("<li>")
+                + QCoreApplication::translate("KCharSelect", "Patched from %1 %2 with Nerd Fonts %3")
+                      .arg(info->unpatchedName.toHtmlEscaped(), upstream.toHtmlEscaped(), nerdVersion.toHtmlEscaped())
+                + QLatin1String("</li>");
+        } else if (!nerdVersion.isEmpty()) {
+            html += QLatin1String("<li>") + QCoreApplication::translate("KCharSelect", "Patched with Nerd Fonts %1").arg(nerdVersion.toHtmlEscaped())
+                + QLatin1String("</li>");
+        }
+        if (info && !info->licenseId.isEmpty()) {
+            html += item(tr("License"), info->licenseId.toHtmlEscaped());
+        }
+        QString variantText;
+        switch (variant) {
+        case NerdFontsData::Variant::Default: {
+            variantText = tr("No suffix: icons take one cell and spill into the next, the way terminals expect.");
+            const QFont drawing = KCharSelect::drawingFont(font);
+            if (drawing.family() != familyName) {
+                variantText += QLatin1Char(' ')
+                    + QCoreApplication::translate("KCharSelect", "NerdCharSelect draws it with “%1”, which has the same icons centered.").arg(drawing.family());
+            }
+            break;
+        }
+        case NerdFontsData::Variant::Mono:
+            variantText = tr("Mono: icons are shrunk to fit one cell, for terminals that clip or overlap wider ones.");
+            break;
+        case NerdFontsData::Variant::Propo:
+            variantText = tr("Propo: icons are as wide as they're drawn, for ordinary text rather than terminals.");
+            break;
+        case NerdFontsData::Variant::None:
+            break;
+        }
+        html += item(tr("Variant"), variantText.toHtmlEscaped());
+        html += QLatin1String("</ul>");
+    }
+
+    // What the font says about itself
+    QString about;
+    if (const QString description = names.value(FontCatalog::Description); !description.isEmpty()) {
+        about += QLatin1String("<li><i>") + description.toHtmlEscaped() + QLatin1String("</i></li>");
+    }
+    if (const QString designer = names.value(FontCatalog::Designer); !designer.isEmpty()) {
+        QString text = designer.toHtmlEscaped();
+        if (const QString url = names.value(FontCatalog::DesignerUrl); !url.isEmpty()) {
+            text += QLatin1String(" (") + link(url) + QLatin1Char(')');
+        }
+        about += item(tr("Designer"), text);
+    } else if (const QString url = names.value(FontCatalog::DesignerUrl); !url.isEmpty()) {
+        about += item(tr("Designer"), link(url));
+    }
+    if (const QString manufacturer = names.value(FontCatalog::Manufacturer); !manufacturer.isEmpty()) {
+        QString text = manufacturer.toHtmlEscaped();
+        if (const QString url = names.value(FontCatalog::VendorUrl); !url.isEmpty()) {
+            text += QLatin1String(" (") + link(url) + QLatin1Char(')');
+        }
+        about += item(tr("Made by"), text);
+    } else if (const QString url = names.value(FontCatalog::VendorUrl); !url.isEmpty()) {
+        about += item(tr("Made by"), link(url));
+    }
+    if (const QString version = names.value(FontCatalog::Version); !version.isEmpty()) {
+        about += item(tr("Version"), bareVersion(version).toHtmlEscaped());
+    }
+    if (const QString copyright = names.value(FontCatalog::Copyright); !copyright.isEmpty()) {
+        about += QLatin1String("<li>") + copyright.toHtmlEscaped() + QLatin1String("</li>");
+    }
+    if (const QString url = names.value(FontCatalog::LicenseUrl); !url.isEmpty()) {
+        about += item(tr("License"), link(url));
+    } else if (QString license = names.value(FontCatalog::License); !license.isEmpty()) {
+        // Some fonts carry the whole license text
+        if (license.size() > 300) {
+            license = license.left(300).trimmed() + QStringLiteral("…");
+        }
+        about += item(tr("License"), license.toHtmlEscaped());
+    }
+    if (!about.isEmpty()) {
+        html += heading(tr("From the Font")) + QLatin1String("<ul>") + about + QLatin1String("</ul>");
+    }
+
+    // OpenType features worth knowing about (ligatures, stylistic sets, …)
+    if (raw.isValid()) {
+        QStringList tags = FontCatalog::layoutFeatures(raw.fontTable("GSUB")) + FontCatalog::layoutFeatures(raw.fontTable("GPOS"));
+        tags.removeDuplicates();
+        const QStringList features = FontCatalog::describeFeatures(tags);
+        if (!features.isEmpty()) {
+            html += heading(tr("Features")) + QLatin1String("<ul>");
+            for (const QString &feature : features) {
+                html += QLatin1String("<li>") + feature.toHtmlEscaped() + QLatin1String("</li>");
+            }
+            html += QLatin1String("</ul>");
+        }
+    }
+    return html;
+}
 } // namespace
 
 QWidget *KCharSelectPrivate::createFontsPage(QWidget *parent)
@@ -2088,9 +2252,26 @@ QWidget *KCharSelectPrivate::createFontsPage(QWidget *parent)
     fontTree->header()->setStretchLastSection(false);
     fontTree->setMouseTracking(true);
     fontTree->setContextMenuPolicy(Qt::CustomContextMenu);
-    layout->addWidget(fontTree, 1);
+
+    // NerdCharSelect: about the font picked in the list, below it
+    fontInfo = new QTextBrowser(page);
+    fontInfo->setObjectName(QStringLiteral("fontInfo"));
+    fontInfo->setOpenExternalLinks(true);
+    fontInfo->document()->setIndentWidth(fontInfo->fontMetrics().averageCharWidth() * 2); // the sidebar is narrow
+    auto *fontSplitter = new QSplitter(Qt::Vertical, page);
+    fontSplitter->setObjectName(QStringLiteral("fontSplitter"));
+    fontSplitter->setChildrenCollapsible(false);
+    fontSplitter->addWidget(fontTree);
+    fontSplitter->addWidget(fontInfo);
+    fontSplitter->setStretchFactor(0, 3);
+    fontSplitter->setStretchFactor(1, 2);
+    layout->addWidget(fontSplitter, 1);
 
     QObject::connect(fontTree->selectionModel(), &QItemSelectionModel::currentChanged, q, [this](const QModelIndex &current) {
+        const QModelIndex index = current.siblingAtColumn(0);
+        if (const QString family = index.data(FontFamilyRole).toString(); !family.isEmpty()) {
+            showFontInfo(family, index.data(FontStyleRole).toString());
+        }
         fontNodeActivated(current);
     });
     // Hovering a font previews it in the table; leaving the list ends the preview
@@ -2218,6 +2399,14 @@ void KCharSelectPrivate::applyFontFilter()
     syncFontTree();
 }
 
+void KCharSelectPrivate::showFontInfo(const QString &family, const QString &style)
+{
+    if (!fontInfo) {
+        return;
+    }
+    fontInfo->setHtml(fontInfoHtml(family, style));
+}
+
 void KCharSelectPrivate::fontNodeActivated(const QModelIndex &proxyIndex)
 {
     if (syncingFonts || !proxyIndex.isValid()) {
@@ -2299,6 +2488,8 @@ void KCharSelectPrivate::syncFontTree()
     } else {
         fontTree->selectionModel()->clear();
         fontTree->scrollToTop();
+        // NerdCharSelect: the selected font isn't in the list (filtered out), but still say what it is
+        showFontInfo(fontCombo->currentFont().family(), selectedStyle);
     }
     syncingFonts = false;
 }

@@ -122,6 +122,12 @@ qt_add_resources(charselect "charselect-data"
     BASE charselect
     FILES charselect/kcharselect-data
 )
+# NerdCharSelect: Nerd Fonts' descriptions of the fonts it patches
+qt_add_resources(charselect "nerdfonts-fonts"
+    PREFIX "/nerdcharselect"
+    BASE nerdfonts
+    FILES nerdfonts/fonts.json
+)
 target_include_directories(charselect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/charselect)
 target_link_libraries(charselect PUBLIC Qt6::Widgets)
 if(Fontconfig_FOUND)

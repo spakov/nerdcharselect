@@ -13,6 +13,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace NerdCharSelect
 {
 
@@ -98,6 +100,36 @@ public:
     // "Symbols Nerd Font", then a Nerd Font without a variant suffix, then any
     // Nerd Font. Mono comes last: it shrinks every icon to one cell. Empty if none.
     static QString preferredFontFamily(const QStringList &families);
+
+    // Which Nerd Fonts variant a family is, going by its name
+    enum class Variant {
+        None, // not a Nerd Font
+        Default, // "… Nerd Font": icons have a one-cell advance and spill into the next cell
+        Mono, // "… Nerd Font Mono": icons shrunk to one cell
+        Propo, // "… Nerd Font Propo": icons as wide as they are drawn
+    };
+    static Variant variant(const QString &family);
+
+    // What Nerd Fonts says about a font it patches (bin/scripts/lib/fonts.json)
+    struct FontInfo {
+        QString patchedName; // e.g. "Monofur"
+        QString unpatchedName; // the original font, e.g. "Monofur"
+        QString version; // the original font's version Nerd Fonts patched
+        QString description; // plain text, e.g. "Dotted zeros, slightly exaggerated curvy characters, compact characters"
+        QString licenseId; // SPDX-style, e.g. "OFL-1.1-RFN"
+    };
+    // The entry for a patched family ("Monofur Nerd Font Propo" -> Monofur's), if any
+    static std::optional<FontInfo> fontInfo(const QString &family);
+    // Parses fonts.json; exposed for tests
+    static QList<FontInfo> parseFontInfo(const QByteArray &json);
+    // The entry in infos for a patched family: the patched name before " Nerd Font",
+    // matched exactly, or else the longest patched name it starts with
+    // ("JetBrainsMonoNL Nerd Font" -> JetBrainsMono)
+    static std::optional<FontInfo> findFontInfo(const QString &family, const QList<FontInfo> &infos);
+
+    // The original font's version from a patched font's version string
+    // ("Version 1.0 2000-03-28;Nerd Fonts 3.5.1" -> "Version 1.0 2000-03-28"); empty if none
+    static QString upstreamVersion(const QString &versionString);
 
     // The family to draw family's glyphs with. A Nerd Font without a variant
     // suffix gives each icon a one-cell advance and lets it spill into the next

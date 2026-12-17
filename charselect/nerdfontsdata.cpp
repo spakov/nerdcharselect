@@ -5,7 +5,12 @@
 
 #include "nerdfontsdata_p.h"
 
+#include <QFile>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTextDocumentFragment>
 #include <QMap>
 #include <QRegularExpression>
 
@@ -480,6 +485,74 @@ QString NerdFontsData::preferredFontFamily(const QStringList &families)
         }
     }
     return QString();
+}
+
+NerdFontsData::Variant NerdFontsData::variant(const QString &family)
+{
+    if (family.endsWith(QLatin1String(" Nerd Font"))) {
+        return Variant::Default;
+    }
+    if (family.endsWith(QLatin1String(" Nerd Font Mono"))) {
+        return Variant::Mono;
+    }
+    if (family.endsWith(QLatin1String(" Nerd Font Propo"))) {
+        return Variant::Propo;
+    }
+    return Variant::None;
+}
+
+QList<NerdFontsData::FontInfo> NerdFontsData::parseFontInfo(const QByteArray &json)
+{
+    QList<FontInfo> infos;
+    const QJsonArray fonts = QJsonDocument::fromJson(json).object().value(QLatin1String("fonts")).toArray();
+    for (const QJsonValue &value : fonts) {
+        const QJsonObject font = value.toObject();
+        FontInfo info;
+        info.patchedName = font.value(QLatin1String("patchedName")).toString();
+        info.unpatchedName = font.value(QLatin1String("unpatchedName")).toString();
+        info.version = font.value(QLatin1String("version")).toString();
+        // Descriptions are written for the web, with entities like "&amp;"
+        info.description = QTextDocumentFragment::fromHtml(font.value(QLatin1String("description")).toString()).toPlainText();
+        info.licenseId = font.value(QLatin1String("licenseId")).toString();
+        if (!info.patchedName.isEmpty()) {
+            infos.append(info);
+        }
+    }
+    return infos;
+}
+
+std::optional<NerdFontsData::FontInfo> NerdFontsData::findFontInfo(const QString &family, const QList<FontInfo> &infos)
+{
+    const int suffix = family.indexOf(QLatin1String(" Nerd Font"));
+    if (suffix <= 0 || variant(family) == Variant::None) {
+        return std::nullopt;
+    }
+    const QString name = family.left(suffix);
+    const FontInfo *best = nullptr;
+    for (const FontInfo &info : infos) {
+        if (info.patchedName == name) {
+            return info;
+        }
+        if (name.startsWith(info.patchedName) && (!best || info.patchedName.size() > best->patchedName.size())) {
+            best = &info;
+        }
+    }
+    return best ? std::optional<FontInfo>(*best) : std::nullopt;
+}
+
+std::optional<NerdFontsData::FontInfo> NerdFontsData::fontInfo(const QString &family)
+{
+    static const QList<FontInfo> infos = [] {
+        QFile file(QStringLiteral(":/nerdcharselect/fonts.json"));
+        return file.open(QIODevice::ReadOnly) ? parseFontInfo(file.readAll()) : QList<FontInfo>();
+    }();
+    return findFontInfo(family, infos);
+}
+
+QString NerdFontsData::upstreamVersion(const QString &versionString)
+{
+    const int nerdFonts = versionString.indexOf(QLatin1String(";Nerd Fonts"));
+    return nerdFonts > 0 ? versionString.left(nerdFonts).trimmed() : QString();
 }
 
 QString NerdFontsData::drawingFamily(const QString &family, const QStringList &families)
