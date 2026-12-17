@@ -34,6 +34,9 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
     particular style. Right-click a color font to use it for emoji.
 - "Fonts with This Character" in the info panel, each drawn in that font
 - Emoji use the system's emoji font (fontconfig's `emoji` alias) unless you pick another
+- A "Double-click:" switch next to the text line: **Add to Text** (the classic
+  compose-then-copy) or **Copy**, which puts the character straight on the
+  clipboard. Enter and Space follow it too; it's remembered between runs.
 - Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape
   sequences (Python/C/Bash, JSON/JavaScript, Rust/Swift/Lua, UTF-8 bytes, CSS)
 - An "Emoji" section with one block per emoji group and a header row per

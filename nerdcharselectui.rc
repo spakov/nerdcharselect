@@ -1,5 +1,5 @@
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="nerdcharselect" version="6">
+<gui name="nerdcharselect" version="7">
 <MenuBar>
   <Menu name="edit"><text>&amp;Edit</text>
     <Action name="copy_clip"/>
@@ -9,6 +9,9 @@
     <Action name="copy_as"/>
     <Action name="from_clip"/>
     <Action name="from_clip_utf8"/>
+    <Separator/>
+    <Action name="double_click_adds"/>
+    <Action name="double_click_copies"/>
     <Separator/>
     <Action name="flip"/>
     <Action name="rtl"/>
