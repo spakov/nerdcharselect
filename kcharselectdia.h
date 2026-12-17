@@ -52,6 +52,7 @@ protected Q_SLOTS:
         add(vChr);
     }
     void add(char32_t _chr);
+    void activate(char32_t _chr); // NerdCharSelect: double-click, Enter or Space on a character
     void toClip();
     void toClipUTF8();
     void toClipHTML();
@@ -69,6 +70,7 @@ private:
     void setLineEditFont(const QFont &font);
 
     QAction *copyNerdFontsNameAction = nullptr;
+    QAction *copyOnActivateAction = nullptr; // NerdCharSelect: double-click copies instead of adding
 };
 
 #endif

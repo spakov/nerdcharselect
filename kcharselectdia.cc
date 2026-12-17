@@ -10,7 +10,12 @@ using namespace Qt::Literals::StringLiterals;
 
 #include <QAction>
 #include <QApplication>
+#include <QActionGroup>
 #include <QClipboard>
+#include <QCursor>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QToolTip>
 #include <QDesktopServices>
 #include <QToolButton>
 #include <QUrl>
@@ -152,7 +157,7 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     charSelect->setCurrentFont(vFont);
     charSelect->resize(charSelect->sizeHint());
     connect(charSelect, &KCharSelect::currentCodePointChanged, this, &KCharSelectDia::charChanged);
-    connect(charSelect, &KCharSelect::codePointSelected, this, qOverload<char32_t>(&KCharSelectDia::add));
+    connect(charSelect, &KCharSelect::codePointSelected, this, &KCharSelectDia::activate);
 
     connect(charSelect, &KCharSelect::currentFontChanged, this, &KCharSelectDia::fontSelected);
 
@@ -202,13 +207,51 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     setLineEditFont(vFont);
 
     connect(lined, &QLineEdit::textChanged, this, &KCharSelectDia::lineEditChanged);
-    grid->addWidget(lined, 2, 0, 1, 3);
+
+    // NerdCharSelect: what double-click (or Enter) on a character does: add it to
+    // the text line, or copy it straight to the clipboard
+    auto *activateGroup = new QActionGroup(this);
+    QAction *addOnActivate = actionCollection()->addAction(u"double_click_adds"_s);
+    addOnActivate->setText(i18n("Double-Click &Adds to Text"));
+    addOnActivate->setIconText(i18nc("@action:button what double-click does", "Add to Text"));
+    addOnActivate->setIcon(QIcon::fromTheme(u"insert-text"_s));
+    addOnActivate->setToolTip(i18n("Double-click or Enter adds the character to the text line"));
+    addOnActivate->setCheckable(true);
+    activateGroup->addAction(addOnActivate);
+    copyOnActivateAction = actionCollection()->addAction(u"double_click_copies"_s);
+    copyOnActivateAction->setText(i18n("Double-Click &Copies"));
+    copyOnActivateAction->setIconText(i18nc("@action:button what double-click does", "Copy"));
+    copyOnActivateAction->setIcon(QIcon::fromTheme(u"edit-copy"_s));
+    copyOnActivateAction->setToolTip(i18n("Double-click or Enter copies the character to the clipboard"));
+    copyOnActivateAction->setCheckable(true);
+    activateGroup->addAction(copyOnActivateAction);
+    (gr.readEntry("doubleClickCopies", false) ? copyOnActivateAction : addOnActivate)->setChecked(true);
+
+    auto *activateBox = new QWidget(mainWidget);
+    auto *activateLayout = new QHBoxLayout(activateBox);
+    activateLayout->setContentsMargins(0, 0, 0, 0);
+    activateLayout->setSpacing(0);
+    auto *activateLabel = new QLabel(i18nc("@label followed by Add to Text / Copy", "Double-click:"), activateBox);
+    activateLayout->addWidget(activateLabel);
+    activateLayout->addSpacing(activateLabel->fontMetrics().averageCharWidth());
+    for (QAction *modeAction : {addOnActivate, copyOnActivateAction}) {
+        auto *button = new QToolButton(activateBox);
+        button->setDefaultAction(modeAction);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setAutoRaise(false);
+        activateLayout->addWidget(button);
+    }
 
     bClip = new QPushButton(i18n("&To Clipboard"), mainWidget);
     bClip->setIcon(QIcon::fromTheme(u"edit-copy"_s));
     bClip->setFixedSize(bClip->sizeHint());
     connect(bClip, &QPushButton::clicked, this, &KCharSelectDia::toClip);
-    grid->addWidget(bClip, 2, 3);
+
+    auto *bottomRow = new QHBoxLayout;
+    bottomRow->addWidget(activateBox);
+    bottomRow->addWidget(lined, 1);
+    bottomRow->addWidget(bClip);
+    grid->addLayout(bottomRow, 2, 0, 1, 4);
 
     // Build menu
     KStandardAction::quit(this, SLOT(close()), actionCollection());
@@ -317,6 +360,7 @@ void KCharSelectDia::closeEvent(QCloseEvent *event)
         gr.deleteEntry("emoji");
     }
     gr.writeEntry("rtl", _rtl);
+    gr.writeEntry("doubleClickCopies", copyOnActivateAction->isChecked());
     if (auto *splitter = charSelect->findChild<QSplitter *>(u"splitter"_s)) {
         gr.writeEntry("splitter", splitter->saveState());
     }
@@ -363,6 +407,19 @@ void KCharSelectDia::add(char32_t _chr)
     str.insert(pos, text);
     lined->setText(str);
     lined->setCursorPosition(pos + text.size());
+}
+
+//==================================================================
+void KCharSelectDia::activate(char32_t _chr)
+{
+    if (!copyOnActivateAction->isChecked()) {
+        add(_chr);
+        return;
+    }
+    charChanged(_chr);
+    const QString text = glyphText(_chr); // NerdCharSelect: may be an emoji sequence
+    setClipboardText(text);
+    QToolTip::showText(QCursor::pos(), i18nc("@info:tooltip %1 is a character", "Copied %1", text), charSelect);
 }
 
 //==================================================================
