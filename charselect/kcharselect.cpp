@@ -8,6 +8,7 @@
 
 #include "kcharselect.h"
 #include "emojidata_p.h"
+#include "favorites_p.h"
 #include "fontcatalog_p.h"
 #include "kcharselect_p.h"
 #include "nerdfontsdata_p.h"
@@ -27,7 +28,11 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDrag>
+#include <QDragEnterEvent>
 #include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
 #include <QPersistentModelIndex>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -211,6 +216,16 @@ public:
     QStandardItemModel *sidebarModel = nullptr;
     QSortFilterProxyModel *sidebarFilter = nullptr;
     QStandardItem *searchItem = nullptr; // "Characters matching …", while there is search text
+    QAction *favoriteAction = nullptr; // NerdCharSelect: toggles the current character
+    // NerdCharSelect: the Favorites tab: folders, with their entries as hidden children
+    QTreeView *favoritesTree = nullptr;
+    QStandardItemModel *favoritesModel = nullptr;
+    QSortFilterProxyModel *favoritesFilter = nullptr;
+    QStandardItem *favoritesRoot = nullptr; // "Favorites"
+    QStandardItem *favoritesChanged = nullptr; // "Changed since you starred them"
+    QPersistentModelIndex favoritesNode; // source index of the favorites node shown in the table
+    QList<QPersistentModelIndex> favoritesCells; // the entry behind each character shown, in order
+    bool syncingFavorites = false;
     QHash<int, QStandardItem *> blockItems;
     QPersistentModelIndex currentNode; // source index of the node shown in the table
     bool syncingSidebar = false; // ignore the tree's selection changes we cause ourselves
@@ -218,7 +233,7 @@ public:
     // NerdCharSelect: the sidebar's Characters and Fonts tabs, each with its own search text
     QTabBar *sidebarTabs = nullptr;
     QStackedWidget *sidebarStack = nullptr;
-    QString tabSearchText[2];
+    QString tabSearchText[3];
     QTreeView *fontTree = nullptr;
     QStandardItemModel *fontModel = nullptr;
     QSortFilterProxyModel *fontFilter = nullptr;
@@ -261,6 +276,25 @@ public:
     void buildSidebar();
     void nodeActivated(const QModelIndex &proxyIndex);
     void showNode(QStandardItem *item);
+    // NerdCharSelect: the Favorites tab
+    QWidget *createFavoritesPage(QWidget *parent);
+    void loadFavorites(const Favorites::Folder &root);
+    QStandardItem *addFolderItem(QStandardItem *parent, const QString &name, int row = -1);
+    QStandardItem *addEntryItem(QStandardItem *folder, const Favorites::Entry &entry);
+    Favorites::Folder folderOf(QStandardItem *folder) const;
+    QList<QStandardItem *> entryItems(QStandardItem *folder, bool recursive) const;
+    QList<QStandardItem *> folderItems(QStandardItem *folder) const; // direct subfolders
+    QList<QStandardItem *> entriesFor(uint c) const; // every entry of c, in any folder
+    QStandardItem *targetFolder() const; // where starring adds: the folder shown, or the root
+    QString folderPath(QStandardItem *folder, QStandardItem *from = nullptr) const;
+    void addFavorite(uint c, QStandardItem *folder);
+    void acceptFavoriteChange(QStandardItem *entry);
+    void favoritesUpdated(); // save, recount, and refresh what shows the favorites
+    void favoriteNodeActivated(const QModelIndex &proxyIndex);
+    void showFavoritesNode(QStandardItem *item);
+    void favoritesContextMenu(const QPoint &pos);
+    void favoritesDrop(const QModelIndex &proxyTarget, const QMimeData *mime, QStandardItem *draggedFolder);
+    void tableContextMenu(const QPoint &pos);
     void selectNode(QStandardItem *item); // make it current in the tree, which shows it
     void syncTreeToCurrentNode(); // select currentNode in the tree without showing it again
     void showBlock(int block);
@@ -627,6 +661,170 @@ enum SidebarRole {
     NodeArgRole,
 };
 
+// NerdCharSelect: sidebar tabs, in order
+enum SidebarTab {
+    CharactersTab,
+    FavoritesTab,
+    FontsTab,
+};
+
+// NerdCharSelect: the Favorites tab's model holds folders, and each folder's
+// favorites as hidden child items
+enum FavoriteRole {
+    FavKindRole = Qt::UserRole + 1,
+    FavTextRole, // entries: as saved
+    FavNerdNameRole, // entries: as saved
+    FavIdRole, // entries: what is shown
+    FavStatusRole, // entries: Favorites::Entry::Status
+    FavNoteRole, // entries: what changed
+};
+
+enum class FavKind {
+    Root = 1, // "Favorites"
+    Folder,
+    Entry,
+    Changed, // "Changed since you starred them"
+};
+
+FavKind favKind(const QStandardItem *item)
+{
+    return item ? FavKind(item->data(FavKindRole).toInt()) : FavKind::Entry;
+}
+
+QString folderMimeType()
+{
+    return QStringLiteral("application/x-nerdcharselect-favorites-folder");
+}
+
+// Folders only; while filtering, folders whose name or favorites match, and their parents
+class FavoritesFilter : public QSortFilterProxyModel
+{
+public:
+    using QSortFilterProxyModel::QSortFilterProxyModel;
+
+    QString text;
+    bool showChanged = false;
+
+    void refresh()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        invalidateFilter();
+#endif
+    }
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex &parent) const override
+    {
+        const QModelIndex index = sourceModel()->index(row, 0, parent);
+        switch (FavKind(index.data(FavKindRole).toInt())) {
+        case FavKind::Entry:
+            return false;
+        case FavKind::Changed:
+            return showChanged;
+        case FavKind::Root:
+            return true;
+        case FavKind::Folder:
+            break;
+        }
+        if (text.isEmpty() || index.data(Qt::DisplayRole).toString().contains(text, Qt::CaseInsensitive)) {
+            return true;
+        }
+        for (int r = 0; r < sourceModel()->rowCount(index); ++r) {
+            const QModelIndex child = sourceModel()->index(r, 0, index);
+            if (FavKind(child.data(FavKindRole).toInt()) != FavKind::Entry) {
+                continue;
+            }
+            const uint c = child.data(FavIdRole).toUInt();
+            if (child.data(FavTextRole).toString() == text || child.data(FavNerdNameRole).toString().contains(text, Qt::CaseInsensitive)
+                || s_data()->name(c).contains(text, Qt::CaseInsensitive)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// Drag folders to rearrange them; drop characters from the table onto a folder to file them
+class FavoritesTree : public QTreeView
+{
+public:
+    using QTreeView::QTreeView;
+
+    std::function<QStandardItem *(const QModelIndex &)> itemAt; // view index -> model item
+    std::function<void(const QModelIndex &, const QMimeData *, QStandardItem *)> dropped;
+
+protected:
+    void startDrag(Qt::DropActions) override
+    {
+        QStandardItem *item = itemAt(currentIndex());
+        if (favKind(item) != FavKind::Folder) {
+            return;
+        }
+        m_dragged = item;
+        auto *mime = new QMimeData();
+        mime->setData(folderMimeType(), QByteArray());
+        auto *drag = new QDrag(this);
+        drag->setMimeData(mime);
+        drag->exec(Qt::MoveAction);
+        m_dragged = nullptr;
+    }
+
+    void dragEnterEvent(QDragEnterEvent *event) override
+    {
+        if (event->mimeData()->hasFormat(folderMimeType()) || event->mimeData()->hasText()) {
+            event->acceptProposedAction();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dragMoveEvent(QDragMoveEvent *event) override
+    {
+        if (accepts(event->mimeData(), event->position().toPoint())) {
+            event->setDropAction(m_dragged ? Qt::MoveAction : Qt::CopyAction);
+            event->accept();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dropEvent(QDropEvent *event) override
+    {
+        const QPoint pos = event->position().toPoint();
+        if (!accepts(event->mimeData(), pos)) {
+            event->ignore();
+            return;
+        }
+        dropped(indexAt(pos), event->mimeData(), m_dragged);
+        event->setDropAction(m_dragged ? Qt::MoveAction : Qt::CopyAction);
+        event->accept();
+    }
+
+private:
+    bool accepts(const QMimeData *mime, const QPoint &pos) const
+    {
+        QStandardItem *target = itemAt(indexAt(pos));
+        if (!target || (favKind(target) != FavKind::Folder && favKind(target) != FavKind::Root)) {
+            return false;
+        }
+        if (mime->hasFormat(folderMimeType())) {
+            // Not into itself or one of its own folders
+            for (QStandardItem *ancestor = target; m_dragged && ancestor; ancestor = ancestor->parent()) {
+                if (ancestor == m_dragged) {
+                    return false;
+                }
+            }
+            return m_dragged != nullptr;
+        }
+        return mime->hasText() && Favorites::idForText(mime->text()) != 0;
+    }
+
+    QStandardItem *m_dragged = nullptr;
+};
+
 enum class NodeKind {
     Search, // "Characters matching …"
     AllUnicode, // every Unicode block, with block headers
@@ -664,6 +862,14 @@ public:
     void clearCounts()
     {
         m_counts.clear();
+    }
+
+    // Recompute one row's second column, such as the favorites count
+    void refreshCount(QStandardItem *item)
+    {
+        m_counts.remove(item);
+        const QModelIndex count = item->index().siblingAtColumn(1);
+        Q_EMIT dataChanged(count, count);
     }
 
     QVariant data(const QModelIndex &index, int role) const override
@@ -713,6 +919,7 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->sidebarTabs->setDocumentMode(true);
     d->sidebarTabs->setExpanding(true);
     d->sidebarTabs->addTab(tr("Characters", "@title:tab"));
+    d->sidebarTabs->addTab(tr("Favorites", "@title:tab"));
     d->sidebarTabs->addTab(tr("Fonts", "@title:tab"));
     sidebarLayout->addWidget(d->sidebarTabs);
     d->sidebarStack = new QStackedWidget(d->sidebar);
@@ -754,6 +961,7 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->sidebarTree->setSelectionMode(QAbstractItemView::SingleSelection);
     d->sidebarTree->header()->setStretchLastSection(false);
     d->sidebarStack->addWidget(d->sidebarTree);
+    d->sidebarStack->addWidget(d->createFavoritesPage(d->sidebarStack));
     d->sidebarStack->addWidget(d->createFontsPage(d->sidebarStack));
     connect(d->sidebarTabs, &QTabBar::currentChanged, this, [this](int tab) {
         d->sidebarTabChanged(tab);
@@ -771,6 +979,18 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->showSidebarAction->setChecked(true);
     connect(d->showSidebarAction, &QAction::toggled, d->sidebar, &QWidget::setVisible);
     attachToActionParent(d->showSidebarAction, actionParent, {QKeySequence(Qt::Key_F9)});
+
+    // NerdCharSelect: star the current character
+    d->favoriteAction = new QAction(this);
+    d->favoriteAction->setObjectName(QStringLiteral("toggle_favorite"));
+    d->favoriteAction->setText(tr("&Favorite", "@action:inmenu"));
+    d->favoriteAction->setToolTip(tr("Add the character to Favorites, or remove it", "@info:tooltip"));
+    d->favoriteAction->setIcon(QIcon::fromTheme(QStringLiteral("starred-symbolic")));
+    d->favoriteAction->setCheckable(true);
+    connect(d->favoriteAction, &QAction::triggered, this, [this](bool checked) {
+        setFavorite(d->charTable->chr(), checked);
+    });
+    attachToActionParent(d->favoriteAction, actionParent, {QKeySequence(Qt::CTRL | Qt::Key_D)});
 
     QHBoxLayout *comboLayout = new QHBoxLayout();
 
@@ -890,6 +1110,12 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
 
     d->charTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
+    // NerdCharSelect: right-click a character to star it
+    d->charTable->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(d->charTable, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        d->tableContextMenu(pos);
+    });
+
     setCurrentFont(QFont());
 
     connect(d->charTable, &KCharSelectTable::focusItemChanged, this, [this](uint c) {
@@ -1004,6 +1230,63 @@ QFont KCharSelect::drawingFont(const QFont &font)
         return font;
     }
     return sibling;
+}
+
+QByteArray KCharSelect::favoritesJson() const
+{
+    return Favorites::toJson(d->folderOf(d->favoritesRoot));
+}
+
+void KCharSelect::setFavoritesJson(const QByteArray &json)
+{
+    d->loadFavorites(Favorites::fromJson(json));
+    const QSignalBlocker blocker(this); // loading isn't a change to save
+    d->favoritesUpdated();
+}
+
+void KCharSelect::addFavorites(const QStringList &texts)
+{
+    d->syncingFavorites = true;
+    bool added = false;
+    for (const QString &text : texts) {
+        const uint c = Favorites::idForText(text);
+        bool present = c == 0;
+        const QList<QStandardItem *> entries = d->entryItems(d->favoritesRoot, false);
+        for (QStandardItem *entry : entries) {
+            present = present || entry->data(FavIdRole).toUInt() == c;
+        }
+        if (!present) {
+            d->addEntryItem(d->favoritesRoot, Favorites::entryFor(c));
+            added = true;
+        }
+    }
+    d->syncingFavorites = false;
+    if (added) {
+        d->favoritesUpdated();
+    }
+}
+
+bool KCharSelect::isFavorite(uint codePoint) const
+{
+    return !d->entriesFor(codePoint).isEmpty();
+}
+
+void KCharSelect::setFavorite(uint codePoint, bool favorite)
+{
+    if (favorite == isFavorite(codePoint)) {
+        return;
+    }
+    if (favorite) {
+        d->addFavorite(codePoint, d->targetFolder());
+        return;
+    }
+    d->syncingFavorites = true;
+    const QList<QStandardItem *> entries = d->entriesFor(codePoint);
+    for (QStandardItem *entry : entries) {
+        entry->parent()->removeRow(entry->row());
+    }
+    d->syncingFavorites = false;
+    d->favoritesUpdated();
 }
 
 QFont KCharSelect::currentFont() const
@@ -1184,6 +1467,10 @@ void KCharSelectPrivate::updateCurrentChar(uint c)
         Q_EMIT q->currentCharChanged(QChar(c));
     }
     Q_EMIT q->currentCodePointChanged(c);
+    if (favoriteAction) {
+        favoriteAction->setChecked(q->isFavorite(c));
+        favoriteAction->setEnabled(s_data()->isPrint(c));
+    }
     // NerdCharSelect: keep the Fonts tab's "has the selected character" filter current
     if (filterHasGlyph && filterHasGlyph->isChecked()) {
         applyFontFilter();
@@ -1265,6 +1552,31 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         codes.append(s_data()->formatCode(cp));
     }
     html += codes.join(QLatin1Char(' ')) + QLatin1String("<br />");
+
+    // NerdCharSelect: star or unstar it from here too
+    if (s_data()->isPrint(c) && favoritesRoot) {
+        const QList<QStandardItem *> entries = entriesFor(c);
+        if (!entries.isEmpty()) {
+            QStringList where;
+            QStringList notes;
+            for (QStandardItem *entry : entries) {
+                where.append(folderPath(entry->parent()));
+                if (entry->data(FavStatusRole).toInt() != int(Favorites::Entry::Status::Ok)) {
+                    notes.append(entry->data(FavNoteRole).toString());
+                }
+            }
+            where.removeDuplicates();
+            notes.removeDuplicates();
+            html += QStringLiteral("★ ") + tr("In %1", "favorite folders").arg(where.join(QStringLiteral(", ")).toHtmlEscaped())
+                + QStringLiteral(" · <a href=\"favorite:\">") + tr("Remove") + QLatin1String("</a><br />");
+            for (const QString &note : std::as_const(notes)) {
+                html += QStringLiteral("<b>⚠ ") + note.toHtmlEscaped() + QStringLiteral("</b> · <a href=\"favorite-accept:\">") + tr("OK")
+                    + QLatin1String("</a><br />");
+            }
+        } else {
+            html += QStringLiteral("<a href=\"favorite:\">☆ ") + tr("Add to favorites") + QLatin1String("</a><br />");
+        }
+    }
 
     // NerdCharSelect: say when the glyph comes from a fallback font
     if (drawnAsEmoji) {
@@ -1802,7 +2114,7 @@ void KCharSelectPrivate::nodeActivated(const QModelIndex &proxyIndex)
         }
         return;
     }
-    if (QPersistentModelIndex(item->index()) == currentNode && !searchMode) {
+    if (QPersistentModelIndex(item->index()) == currentNode && !searchMode && !favoritesNode.isValid()) {
         return;
     }
     showNode(item);
@@ -1812,6 +2124,8 @@ void KCharSelectPrivate::showNode(QStandardItem *item)
 {
     searchMode = false;
     currentNode = item->index();
+    favoritesNode = QPersistentModelIndex(); // NerdCharSelect: no longer showing favorites
+    favoritesCells.clear();
     const BlockLayout layout = layoutForNode(item);
     charTable->setContents(layout);
     Q_EMIT q->displayedCharsChanged();
@@ -1866,6 +2180,8 @@ void KCharSelectPrivate::showBlock(int block)
         // Not in the sidebar (outside the BMP without all planes): show it on its own
         searchMode = false;
         currentNode = QPersistentModelIndex();
+        favoritesNode = QPersistentModelIndex();
+        favoritesCells.clear();
         charTable->setContents(s_data()->blockLayout(block));
         Q_EMIT q->displayedCharsChanged();
         syncTreeToCurrentNode();
@@ -2357,7 +2673,7 @@ void KCharSelectPrivate::buildFontTree()
 void KCharSelectPrivate::applyFontFilter()
 {
     auto *filter = static_cast<FontFilter *>(fontFilter);
-    filter->text = tabSearchText[1];
+    filter->text = tabSearchText[FontsTab];
     filter->color = filterColor->isChecked();
     filter->mono = filterMono->isChecked();
     filter->variable = filterVariable->isChecked();
@@ -2532,6 +2848,562 @@ void KCharSelectPrivate::setEmojiFontFamily(const QString &family, bool notify)
     }
 }
 
+QWidget *KCharSelectPrivate::createFavoritesPage(QWidget *parent)
+{
+    auto *model = new SidebarModel(parent);
+    model->secondColumn = [this](QStandardItem *item) -> QString {
+        const FavKind kind = favKind(item);
+        if (kind == FavKind::Changed) {
+            int changed = 0;
+            const QList<QStandardItem *> entries = entryItems(favoritesRoot, true);
+            for (QStandardItem *entry : entries) {
+                changed += entry->data(FavStatusRole).toInt() != int(Favorites::Entry::Status::Ok) ? 1 : 0;
+            }
+            return QLocale().toString(changed);
+        }
+        if (kind != FavKind::Root && kind != FavKind::Folder) {
+            return QString();
+        }
+        const QList<QStandardItem *> entries = entryItems(item, true);
+        bool changed = false;
+        for (QStandardItem *entry : entries) {
+            changed = changed || entry->data(FavStatusRole).toInt() != int(Favorites::Entry::Status::Ok);
+        }
+        return (changed ? QStringLiteral("⚠ ") : QString()) + QLocale().toString(entries.size());
+    };
+    favoritesModel = model;
+    favoritesModel->setColumnCount(2);
+
+    auto *filter = new FavoritesFilter(parent);
+    filter->setRecursiveFilteringEnabled(true);
+    filter->setSourceModel(favoritesModel);
+    favoritesFilter = filter;
+
+    auto *tree = new FavoritesTree(parent);
+    tree->setObjectName(QStringLiteral("favoritesTree"));
+    tree->itemAt = [this](const QModelIndex &proxyIndex) -> QStandardItem * {
+        return proxyIndex.isValid() ? favoritesModel->itemFromIndex(favoritesFilter->mapToSource(proxyIndex.siblingAtColumn(0))) : nullptr;
+    };
+    tree->dropped = [this](const QModelIndex &target, const QMimeData *mime, QStandardItem *dragged) {
+        favoritesDrop(target, mime, dragged);
+    };
+    favoritesTree = tree;
+    tree->setModel(filter);
+    tree->setHeaderHidden(true);
+    tree->setUniformRowHeights(true);
+    tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    tree->setEditTriggers(QAbstractItemView::EditKeyPressed);
+    tree->setDragEnabled(true);
+    tree->setAcceptDrops(true);
+    tree->setDragDropMode(QAbstractItemView::DragDrop);
+    tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    tree->setToolTip(tr("Right-click to add folders; drag characters from the table onto a folder to file them", "@info:tooltip"));
+
+    QObject::connect(tree->selectionModel(), &QItemSelectionModel::currentChanged, q, [this](const QModelIndex &current) {
+        favoriteNodeActivated(current);
+    });
+    QObject::connect(tree, &QWidget::customContextMenuRequested, q, [this](const QPoint &pos) {
+        favoritesContextMenu(pos);
+    });
+    // A folder renamed in place
+    QObject::connect(favoritesModel, &QStandardItemModel::itemChanged, q, [this](QStandardItem *item) {
+        if (syncingFavorites || favKind(item) != FavKind::Folder) {
+            return;
+        }
+        if (item->text().trimmed().isEmpty()) {
+            syncingFavorites = true;
+            item->setText(tr("Folder", "favorites folder"));
+            syncingFavorites = false;
+        }
+        favoritesUpdated();
+    });
+
+    loadFavorites(Favorites::Folder());
+    return tree;
+}
+
+QStandardItem *KCharSelectPrivate::addFolderItem(QStandardItem *parent, const QString &name, int row)
+{
+    auto *item = new QStandardItem(QIcon::fromTheme(QStringLiteral("folder")), name);
+    item->setData(int(FavKind::Folder), FavKindRole);
+    item->setEditable(true);
+    item->setDropEnabled(true);
+    auto *count = new QStandardItem();
+    count->setEditable(false);
+    // Folders come first, in their own order; then the parent's favorites
+    parent->insertRow(row >= 0 ? row : int(folderItems(parent).size()), {item, count});
+    return item;
+}
+
+QStandardItem *KCharSelectPrivate::addEntryItem(QStandardItem *folder, const Favorites::Entry &entry)
+{
+    auto *item = new QStandardItem(entry.text);
+    item->setEditable(false);
+    item->setData(int(FavKind::Entry), FavKindRole);
+    item->setData(entry.text, FavTextRole);
+    item->setData(entry.nerdName, FavNerdNameRole);
+    item->setData(entry.id, FavIdRole);
+    item->setData(int(entry.status), FavStatusRole);
+    item->setData(entry.note, FavNoteRole);
+    folder->appendRow(item);
+    return item;
+}
+
+void KCharSelectPrivate::loadFavorites(const Favorites::Folder &root)
+{
+    syncingFavorites = true;
+    favoritesModel->removeRows(0, favoritesModel->rowCount());
+    favoritesNode = QPersistentModelIndex();
+    favoritesCells.clear();
+
+    favoritesChanged = new QStandardItem(QIcon::fromTheme(QStringLiteral("dialog-warning")), tr("Changed since you starred them", "favorites"));
+    favoritesChanged->setData(int(FavKind::Changed), FavKindRole);
+    favoritesChanged->setToolTip(tr("Nerd Fonts icons that moved or were removed since you starred them. Each one's info panel says what "
+                                    "changed; click OK there to keep it as it is now.",
+                                    "@info:tooltip"));
+    favoritesChanged->setEditable(false);
+    favoritesChanged->setDropEnabled(false);
+    favoritesChanged->setDragEnabled(false);
+    auto *changedCount = new QStandardItem();
+    changedCount->setEditable(false);
+    favoritesModel->appendRow({favoritesChanged, changedCount});
+
+    favoritesRoot = new QStandardItem(QIcon::fromTheme(QStringLiteral("starred-symbolic")), tr("Favorites", "favorites"));
+    favoritesRoot->setData(int(FavKind::Root), FavKindRole);
+    favoritesRoot->setEditable(false);
+    favoritesRoot->setDragEnabled(false);
+    auto *rootCount = new QStandardItem();
+    rootCount->setEditable(false);
+    favoritesModel->appendRow({favoritesRoot, rootCount});
+
+    std::function<void(QStandardItem *, const Favorites::Folder &)> fill = [&](QStandardItem *item, const Favorites::Folder &folder) {
+        for (const Favorites::Folder &child : folder.folders) {
+            fill(addFolderItem(item, child.name), child);
+        }
+        for (const Favorites::Entry &entry : folder.entries) {
+            addEntryItem(item, entry);
+        }
+    };
+    fill(favoritesRoot, root);
+    syncingFavorites = false;
+    favoritesTree->expand(favoritesFilter->mapFromSource(favoritesRoot->index()));
+}
+
+Favorites::Folder KCharSelectPrivate::folderOf(QStandardItem *folder) const
+{
+    Favorites::Folder result;
+    result.name = folder == favoritesRoot ? QString() : folder->text();
+    for (int row = 0; row < folder->rowCount(); ++row) {
+        QStandardItem *child = folder->child(row);
+        if (favKind(child) == FavKind::Folder) {
+            result.folders.append(folderOf(child));
+        } else if (favKind(child) == FavKind::Entry) {
+            Favorites::Entry entry;
+            entry.text = child->data(FavTextRole).toString();
+            entry.nerdName = child->data(FavNerdNameRole).toString();
+            result.entries.append(entry);
+        }
+    }
+    return result;
+}
+
+QList<QStandardItem *> KCharSelectPrivate::entryItems(QStandardItem *folder, bool recursive) const
+{
+    QList<QStandardItem *> result;
+    if (!folder) {
+        return result;
+    }
+    for (int row = 0; row < folder->rowCount(); ++row) {
+        if (favKind(folder->child(row)) == FavKind::Entry) {
+            result.append(folder->child(row));
+        }
+    }
+    if (recursive) {
+        const QList<QStandardItem *> folders = folderItems(folder);
+        for (QStandardItem *child : folders) {
+            result += entryItems(child, true);
+        }
+    }
+    return result;
+}
+
+QList<QStandardItem *> KCharSelectPrivate::folderItems(QStandardItem *folder) const
+{
+    QList<QStandardItem *> result;
+    for (int row = 0; folder && row < folder->rowCount(); ++row) {
+        if (favKind(folder->child(row)) == FavKind::Folder) {
+            result.append(folder->child(row));
+        }
+    }
+    return result;
+}
+
+QList<QStandardItem *> KCharSelectPrivate::entriesFor(uint c) const
+{
+    QList<QStandardItem *> result;
+    const QList<QStandardItem *> entries = entryItems(favoritesRoot, true);
+    for (QStandardItem *entry : entries) {
+        if (entry->data(FavIdRole).toUInt() == c) {
+            result.append(entry);
+        }
+    }
+    return result;
+}
+
+QStandardItem *KCharSelectPrivate::targetFolder() const
+{
+    QStandardItem *item = favoritesNode.isValid() ? favoritesModel->itemFromIndex(favoritesNode) : nullptr;
+    return favKind(item) == FavKind::Folder || favKind(item) == FavKind::Root ? item : favoritesRoot;
+}
+
+QString KCharSelectPrivate::folderPath(QStandardItem *folder, QStandardItem *from) const
+{
+    if (!from) {
+        from = favoritesRoot;
+    }
+    if (folder == from || folder == favoritesRoot) {
+        return folder->text();
+    }
+    QStringList parts;
+    for (QStandardItem *item = folder; item && item != from && item != favoritesRoot; item = item->parent()) {
+        parts.prepend(item->text());
+    }
+    return parts.join(QStringLiteral(" › "));
+}
+
+void KCharSelectPrivate::addFavorite(uint c, QStandardItem *folder)
+{
+    const QList<QStandardItem *> entries = entryItems(folder, false);
+    for (QStandardItem *entry : entries) {
+        if (entry->data(FavIdRole).toUInt() == c) {
+            return;
+        }
+    }
+    syncingFavorites = true;
+    addEntryItem(folder, Favorites::entryFor(c));
+    syncingFavorites = false;
+    favoritesUpdated();
+}
+
+void KCharSelectPrivate::acceptFavoriteChange(QStandardItem *entry)
+{
+    if (entry->data(FavStatusRole).toInt() == int(Favorites::Entry::Status::Ok)) {
+        return;
+    }
+    const Favorites::Entry accepted = Favorites::entryFor(entry->data(FavIdRole).toUInt());
+    syncingFavorites = true;
+    entry->setText(accepted.text);
+    entry->setData(accepted.text, FavTextRole);
+    entry->setData(accepted.nerdName, FavNerdNameRole);
+    entry->setData(int(Favorites::Entry::Status::Ok), FavStatusRole);
+    entry->setData(QString(), FavNoteRole);
+    syncingFavorites = false;
+}
+
+void KCharSelectPrivate::favoritesUpdated()
+{
+    auto *model = static_cast<SidebarModel *>(favoritesModel);
+    model->clearCounts();
+    favoritesTree->viewport()->update();
+
+    bool anyChanged = false;
+    const QList<QStandardItem *> entries = entryItems(favoritesRoot, true);
+    for (QStandardItem *entry : entries) {
+        anyChanged = anyChanged || entry->data(FavStatusRole).toInt() != int(Favorites::Entry::Status::Ok);
+    }
+    auto *filter = static_cast<FavoritesFilter *>(favoritesFilter);
+    if (filter->showChanged != anyChanged) {
+        filter->showChanged = anyChanged;
+        syncingFavorites = true;
+        filter->refresh();
+        syncingFavorites = false;
+    }
+    if (sidebarTabs) {
+        sidebarTabs->setTabIcon(FavoritesTab, anyChanged ? QIcon::fromTheme(QStringLiteral("dialog-warning")) : QIcon());
+        sidebarTabs->setTabToolTip(FavoritesTab, anyChanged ? tr("Some favorites changed since you starred them", "@info:tooltip") : QString());
+    }
+
+    if (charTable) {
+        // Showing favorites: show the change. "Changed" with nothing left shows them all.
+        if (favoritesNode.isValid()) {
+            QStandardItem *item = favoritesModel->itemFromIndex(favoritesNode);
+            if (favKind(item) == FavKind::Changed && !anyChanged) {
+                item = favoritesRoot;
+            }
+            showFavoritesNode(item);
+        }
+        if (favoriteAction) {
+            favoriteAction->setChecked(q->isFavorite(charTable->chr()));
+        }
+        if (detailBrowser) {
+            slotUpdateUnicode(charTable->chr());
+        }
+    }
+    Q_EMIT q->favoritesChanged();
+}
+
+void KCharSelectPrivate::favoriteNodeActivated(const QModelIndex &proxyIndex)
+{
+    if (syncingFavorites || !proxyIndex.isValid()) {
+        return;
+    }
+    QStandardItem *item = favoritesModel->itemFromIndex(favoritesFilter->mapToSource(proxyIndex.siblingAtColumn(0)));
+    if (item && favKind(item) != FavKind::Entry) {
+        showFavoritesNode(item);
+    }
+}
+
+void KCharSelectPrivate::showFavoritesNode(QStandardItem *item)
+{
+    if (!item || !charTable) {
+        return;
+    }
+    const uint c = charTable->chr();
+    const bool same = favoritesNode.isValid() && QPersistentModelIndex(item->index()) == favoritesNode;
+    const qsizetype oldPosition = same ? charTable->displayedChars().indexOf(c) : -1;
+
+    BlockLayout layout;
+    favoritesCells.clear();
+    auto add = [&](const QList<QStandardItem *> &entries) {
+        for (QStandardItem *entry : entries) {
+            const uint id = entry->data(FavIdRole).toUInt();
+            if (!allPlanesEnabled && QChar::requiresSurrogates(id)) {
+                continue;
+            }
+            layout.chars.append(id);
+            favoritesCells.append(QPersistentModelIndex(entry->index()));
+        }
+    };
+    if (favKind(item) == FavKind::Changed) {
+        QList<QStandardItem *> changed;
+        const QList<QStandardItem *> entries = entryItems(favoritesRoot, true);
+        for (QStandardItem *entry : entries) {
+            if (entry->data(FavStatusRole).toInt() != int(Favorites::Entry::Status::Ok)) {
+                changed.append(entry);
+            }
+        }
+        add(changed);
+    } else {
+        // The folder's own favorites, then each folder below it under a header
+        const bool headers = !folderItems(item).isEmpty();
+        const QList<QStandardItem *> own = entryItems(item, false);
+        if (headers && !own.isEmpty()) {
+            layout.groups.append({0, item->text()});
+        }
+        add(own);
+        std::function<void(QStandardItem *)> addFolder = [&](QStandardItem *folder) {
+            const QList<QStandardItem *> entries = entryItems(folder, false);
+            if (!entries.isEmpty()) {
+                layout.groups.append({int(layout.chars.size()), folderPath(folder, item)});
+                add(entries);
+            }
+            const QList<QStandardItem *> folders = folderItems(folder);
+            for (QStandardItem *child : folders) {
+                addFolder(child);
+            }
+        };
+        const QList<QStandardItem *> folders = folderItems(item);
+        for (QStandardItem *child : folders) {
+            addFolder(child);
+        }
+    }
+    layout.emoji = !layout.chars.isEmpty() && std::all_of(layout.chars.cbegin(), layout.chars.cend(), [](uint id) {
+        return EmojiData::isSequenceId(id) || EmojiData::indexForCodePoint(id) != -1;
+    });
+
+    searchMode = false;
+    favoritesNode = QPersistentModelIndex(item->index());
+    charTable->setContents(layout);
+    Q_EMIT q->displayedCharsChanged();
+    if (layout.chars.contains(c)) {
+        charTable->setChar(c);
+    } else if (oldPosition >= 0 && !layout.chars.isEmpty()) {
+        // The current one was removed: the one that took its place
+        charTable->setChar(layout.chars.at(qBound(qsizetype(0), oldPosition, layout.chars.size() - 1)));
+    } else if (!layout.chars.isEmpty()) {
+        charTable->setChar(layout.chars.first());
+    }
+}
+
+void KCharSelectPrivate::favoritesContextMenu(const QPoint &pos)
+{
+    QStandardItem *item = static_cast<FavoritesTree *>(favoritesTree)->itemAt(favoritesTree->indexAt(pos));
+    QMenu menu(favoritesTree);
+    QStandardItem *folder = !item ? favoritesRoot : (favKind(item) == FavKind::Folder || favKind(item) == FavKind::Root) ? item : nullptr;
+    if (folder) {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), tr("New Folder", "@action:inmenu favorites"), q, [this, folder]() {
+            syncingFavorites = true;
+            QStandardItem *created = addFolderItem(folder, tr("New Folder", "favorites folder"));
+            syncingFavorites = false;
+            favoritesUpdated();
+            favoritesTree->expand(favoritesFilter->mapFromSource(folder->index()));
+            const QModelIndex proxyIndex = favoritesFilter->mapFromSource(created->index());
+            favoritesTree->setCurrentIndex(proxyIndex);
+            favoritesTree->edit(proxyIndex);
+        });
+    }
+    if (item && favKind(item) == FavKind::Folder) {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), tr("Rename", "@action:inmenu favorites"), q, [this, item]() {
+            favoritesTree->edit(favoritesFilter->mapFromSource(item->index()));
+        });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete Folder…", "@action:inmenu favorites"), q, [this, item]() {
+            const int count = int(entryItems(item, true).size());
+            if (count > 0
+                && QMessageBox::question(favoritesTree,
+                                         tr("Delete Folder", "@title:window"),
+                                         tr("Delete “%1” and the %n favorite(s) in it?", nullptr, count).arg(item->text()))
+                    != QMessageBox::Yes) {
+                return;
+            }
+            // Showing it, or a folder in it: show its parent instead
+            QStandardItem *shown = favoritesNode.isValid() ? favoritesModel->itemFromIndex(favoritesNode) : nullptr;
+            bool showingIt = false;
+            for (QStandardItem *ancestor = shown; ancestor; ancestor = ancestor->parent()) {
+                showingIt = showingIt || ancestor == item;
+            }
+            QStandardItem *parent = item->parent();
+            syncingFavorites = true;
+            parent->removeRow(item->row());
+            syncingFavorites = false;
+            if (showingIt) {
+                favoritesTree->setCurrentIndex(favoritesFilter->mapFromSource(parent->index()));
+                showFavoritesNode(parent);
+            }
+            favoritesUpdated();
+        });
+    }
+    if (item && favKind(item) == FavKind::Changed) {
+        menu.addAction(tr("Accept All Changes", "@action:inmenu favorites"), q, [this]() {
+            const QList<QStandardItem *> entries = entryItems(favoritesRoot, true);
+            for (QStandardItem *entry : entries) {
+                acceptFavoriteChange(entry);
+            }
+            favoritesUpdated();
+        });
+    }
+    if (!menu.isEmpty()) {
+        menu.exec(favoritesTree->viewport()->mapToGlobal(pos));
+    }
+}
+
+void KCharSelectPrivate::favoritesDrop(const QModelIndex &proxyTarget, const QMimeData *mime, QStandardItem *draggedFolder)
+{
+    QStandardItem *folder = static_cast<FavoritesTree *>(favoritesTree)->itemAt(proxyTarget);
+    if (!folder) {
+        return;
+    }
+    if (draggedFolder) {
+        if (draggedFolder->parent() == folder) {
+            return;
+        }
+        QStandardItem *shown = favoritesNode.isValid() ? favoritesModel->itemFromIndex(favoritesNode) : nullptr;
+        syncingFavorites = true;
+        const QList<QStandardItem *> row = draggedFolder->parent()->takeRow(draggedFolder->row());
+        folder->insertRow(int(folderItems(folder).size()), row);
+        syncingFavorites = false;
+        favoritesTree->expand(favoritesFilter->mapFromSource(folder->index()));
+        if (shown && !favoritesNode.isValid()) {
+            favoritesNode = QPersistentModelIndex(shown->index());
+        }
+        favoritesUpdated();
+        return;
+    }
+    const uint c = Favorites::idForText(mime->text());
+    if (c != 0) {
+        addFavorite(c, folder);
+    }
+}
+
+void KCharSelectPrivate::tableContextMenu(const QPoint &pos)
+{
+    const QModelIndex index = charTable->indexAt(pos);
+    if (!index.isValid() || index.data(KCharSelectItemModel::HeaderRole).toBool() || index.data(KCharSelectItemModel::CharacterRole).isNull()) {
+        return;
+    }
+    charTable->setCurrentIndex(index);
+    const uint c = charTable->chr();
+    QMenu menu(charTable);
+    menu.addAction(favoriteAction);
+
+    // Add to (or take out of) a particular folder
+    QMenu *folders = menu.addMenu(QIcon::fromTheme(QStringLiteral("folder")), tr("Favorites Folder", "@action:inmenu"));
+    std::function<void(QStandardItem *)> addFolder = [&](QStandardItem *folder) {
+        bool inIt = false;
+        const QList<QStandardItem *> entries = entryItems(folder, false);
+        for (QStandardItem *entry : entries) {
+            inIt = inIt || entry->data(FavIdRole).toUInt() == c;
+        }
+        QAction *action = folders->addAction(folderPath(folder), q, [this, folder, c, inIt]() {
+            if (inIt) {
+                const QList<QStandardItem *> entries = entryItems(folder, false);
+                for (QStandardItem *entry : entries) {
+                    if (entry->data(FavIdRole).toUInt() == c) {
+                        syncingFavorites = true;
+                        folder->removeRow(entry->row());
+                        syncingFavorites = false;
+                        break;
+                    }
+                }
+                favoritesUpdated();
+            } else {
+                addFavorite(c, folder);
+            }
+        });
+        action->setCheckable(true);
+        action->setChecked(inIt);
+        const QList<QStandardItem *> children = folderItems(folder);
+        for (QStandardItem *child : children) {
+            addFolder(child);
+        }
+    };
+    addFolder(favoritesRoot);
+
+    // Arrange favorites while showing them
+    const int position = favoritesNode.isValid() ? static_cast<KCharSelectItemModel *>(charTable->model())->positionAt(index) : -1;
+    QStandardItem *entry = position >= 0 && position < favoritesCells.size() ? favoritesModel->itemFromIndex(favoritesCells.at(position)) : nullptr;
+    if (entry) {
+        QStandardItem *folder = entry->parent();
+        menu.addSeparator();
+        QAction *earlier = menu.addAction(QIcon::fromTheme(QStringLiteral("go-previous")), tr("Move Earlier", "@action:inmenu favorite"), q, [this, entry]() {
+            QStandardItem *folder = entry->parent();
+            const int row = entry->row();
+            syncingFavorites = true;
+            folder->insertRow(row - 1, folder->takeRow(row));
+            syncingFavorites = false;
+            favoritesUpdated();
+        });
+        earlier->setEnabled(entry->row() > 0 && favKind(folder->child(entry->row() - 1)) == FavKind::Entry);
+        QAction *later = menu.addAction(QIcon::fromTheme(QStringLiteral("go-next")), tr("Move Later", "@action:inmenu favorite"), q, [this, entry]() {
+            QStandardItem *folder = entry->parent();
+            const int row = entry->row();
+            syncingFavorites = true;
+            folder->insertRow(row + 1, folder->takeRow(row));
+            syncingFavorites = false;
+            favoritesUpdated();
+        });
+        later->setEnabled(entry->row() + 1 < folder->rowCount());
+        menu.addAction(QIcon::fromTheme(QStringLiteral("list-remove")),
+                       tr("Remove from “%1”", "@action:inmenu favorite").arg(folderPath(folder)),
+                       q,
+                       [this, entry]() {
+                           syncingFavorites = true;
+                           entry->parent()->removeRow(entry->row());
+                           syncingFavorites = false;
+                           favoritesUpdated();
+                       });
+        if (entry->data(FavStatusRole).toInt() != int(Favorites::Entry::Status::Ok)) {
+            menu.addAction(QIcon::fromTheme(QStringLiteral("dialog-ok")), tr("Accept Change", "@action:inmenu favorite"), q, [this, entry]() {
+                acceptFavoriteChange(entry);
+                favoritesUpdated();
+            });
+        }
+    }
+    menu.exec(charTable->viewport()->mapToGlobal(pos));
+}
+
 void KCharSelectPrivate::sidebarTabChanged(int tab)
 {
     // Each tab keeps its own search text
@@ -2539,9 +3411,35 @@ void KCharSelectPrivate::sidebarTabChanged(int tab)
     const QSignalBlocker blocker(searchLine);
     searchLine->setText(tabSearchText[tab]);
     sidebarStack->setCurrentIndex(tab);
-    searchLine->setPlaceholderText(tab == 0 ? tr("Search…", "@info:placeholder") : tr("Filter fonts…", "@info:placeholder"));
-    if (tab == 1) {
+    searchLine->setPlaceholderText(tab == CharactersTab ? tr("Search…", "@info:placeholder")
+                                       : tab == FavoritesTab ? tr("Filter favorites…", "@info:placeholder")
+                                                             : tr("Filter fonts…", "@info:placeholder"));
+    if (tab == FontsTab) {
         applyFontFilter();
+    }
+    // NerdCharSelect: the Favorites tab shows its folder in the table; Characters shows its node again
+    if (tab == FavoritesTab) {
+        static_cast<FavoritesFilter *>(favoritesFilter)->text = tabSearchText[FavoritesTab];
+        static_cast<FavoritesFilter *>(favoritesFilter)->refresh();
+        QModelIndex current = favoritesTree->currentIndex();
+        if (!current.isValid()) {
+            current = favoritesFilter->mapFromSource(favoritesRoot->index());
+        }
+        QStandardItem *item = favoritesModel->itemFromIndex(favoritesFilter->mapToSource(current.siblingAtColumn(0)));
+        if (item && QPersistentModelIndex(item->index()) != favoritesNode) {
+            const QSignalBlocker treeBlocker(favoritesTree->selectionModel());
+            favoritesTree->setCurrentIndex(current);
+            showFavoritesNode(item);
+        }
+    } else if (tab == CharactersTab && favoritesNode.isValid()) {
+        const uint c = charTable->chr();
+        if (QStandardItem *item = currentNode.isValid() ? sidebarModel->itemFromIndex(currentNode) : nullptr) {
+            showNode(item);
+            charTable->setChar(c);
+        } else {
+            showBlock(s_data()->preferredBlockIndex(c));
+            charTable->setChar(c);
+        }
     }
 }
 
@@ -2551,19 +3449,27 @@ void KCharSelectPrivate::showFontsWithGlyph()
         showSidebarAction->setChecked(true);
     }
     filterHasGlyph->setChecked(true);
-    sidebarTabs->setCurrentIndex(1);
+    sidebarTabs->setCurrentIndex(FontsTab);
 }
 
 void KCharSelectPrivate::searchEditChanged()
 {
     const QString text = searchLine->text();
     // NerdCharSelect: on the Fonts tab, the search field filters fonts
-    if (sidebarTabs && sidebarTabs->currentIndex() == 1) {
-        tabSearchText[1] = text;
+    if (sidebarTabs && sidebarTabs->currentIndex() == FontsTab) {
+        tabSearchText[FontsTab] = text;
         applyFontFilter();
         return;
     }
-    tabSearchText[0] = text;
+    // NerdCharSelect: on the Favorites tab, it filters folders (by name, or a favorite's name)
+    if (sidebarTabs && sidebarTabs->currentIndex() == FavoritesTab) {
+        tabSearchText[FavoritesTab] = text;
+        static_cast<FavoritesFilter *>(favoritesFilter)->text = text;
+        static_cast<FavoritesFilter *>(favoritesFilter)->refresh();
+        favoritesTree->expandAll();
+        return;
+    }
+    tabSearchText[CharactersTab] = text;
 
     // Filter the tree, keeping what is shown in the table
     syncingSidebar = true;
@@ -2619,6 +3525,8 @@ void KCharSelectPrivate::search()
         return;
     }
     searchMode = true;
+    favoritesNode = QPersistentModelIndex();
+    favoritesCells.clear();
     if (searchItem) {
         currentNode = searchItem->index();
         syncTreeToCurrentNode();
@@ -2670,6 +3578,19 @@ void KCharSelectPrivate::linkClicked(QUrl url)
     }
     if (hex == QLatin1String("fonts-with-character:")) {
         showFontsWithGlyph();
+        return;
+    }
+    if (hex == QLatin1String("favorite:")) {
+        const uint c = charTable->chr();
+        q->setFavorite(c, !q->isFavorite(c));
+        return;
+    }
+    if (hex == QLatin1String("favorite-accept:")) {
+        const QList<QStandardItem *> entries = entriesFor(charTable->chr());
+        for (QStandardItem *entry : entries) {
+            acceptFavoriteChange(entry);
+        }
+        favoritesUpdated();
         return;
     }
     // NerdCharSelect: "block:<index>" opens a block, such as the emoji added in a version
@@ -2770,6 +3691,15 @@ QModelIndex KCharSelectItemModel::indexOfChar(uint c) const
     }
     const int cell = m_cellOfChar.at(i);
     return index(cell / m_columns, cell % m_columns);
+}
+
+int KCharSelectItemModel::positionAt(const QModelIndex &index) const
+{
+    if (!index.isValid()) {
+        return -1;
+    }
+    const int position = m_cells.value(index.row() * m_columns + index.column(), -1);
+    return position >= 0 ? position : -1;
 }
 
 bool KCharSelectItemModel::usesEmojiFont(uint c) const

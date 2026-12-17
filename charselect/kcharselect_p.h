@@ -159,6 +159,8 @@ public:
         return m_headerRows;
     }
     QModelIndex indexOfChar(uint c) const;
+    // NerdCharSelect: the position in the layout's chars of a cell; -1 for headers and empty cells
+    int positionAt(const QModelIndex &index) const;
 
 private:
     void updateCells();

@@ -1,6 +1,6 @@
 cmake_minimum_required (VERSION 3.16 FATAL_ERROR)
 
-project(nerdcharselect VERSION 0.9.0)
+project(nerdcharselect VERSION 1.0.0)
 
 set (QT_MIN_VERSION "6.7.0")
 set (KF_MIN_VERSION "6.6.0")
@@ -36,7 +36,6 @@ find_package(Fontconfig)
 set_package_properties(Fontconfig PROPERTIES TYPE RECOMMENDED PURPOSE "Font details and character coverage in the Fonts tab")
 
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
-    Bookmarks
     CoreAddons
     Crash
     I18n
@@ -101,6 +100,8 @@ add_library(charselect STATIC
     charselect/charescapes.h
     charselect/emojidata.cpp
     charselect/emojidata_p.h
+    charselect/favorites.cpp
+    charselect/favorites_p.h
     charselect/fontcatalog.cpp
     charselect/fontcatalog_p.h
     ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
@@ -162,7 +163,6 @@ target_sources(nerdcharselect PRIVATE
 
 target_link_libraries(nerdcharselect
     charselect
-    KF6::Bookmarks
     KF6::CoreAddons
     KF6::Crash
     KF6::I18n
@@ -170,7 +170,6 @@ target_link_libraries(nerdcharselect
     KF6::XmlGui
     KF6::ConfigWidgets
     KF6::IconThemes
-    KF6::BookmarksWidgets
 )
 
 install(TARGETS nerdcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
@@ -201,6 +200,10 @@ if(BUILD_TESTING)
     )
     ecm_add_test(autotests/fontcatalog_test.cpp
         TEST_NAME fontcatalog_test
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+    ecm_add_test(autotests/favorites_test.cpp
+        TEST_NAME favorites_test
         LINK_LIBRARIES charselect Qt6::Test
     )
     ecm_add_test(autotests/charescapes_test.cpp
