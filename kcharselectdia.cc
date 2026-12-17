@@ -341,12 +341,7 @@ void KCharSelectDia::charChanged(char32_t _chr)
 // icon doesn't overlap the character after it
 void KCharSelectDia::setLineEditFont(const QFont &font)
 {
-    QFont drawingFont = font;
-    const QString family = NerdCharSelect::NerdFontsData::drawingFamily(font.family(), QFontDatabase::families());
-    if (family != font.family()) {
-        drawingFont.setFamily(family);
-    }
-    lined->setFont(drawingFont);
+    lined->setFont(KCharSelect::drawingFont(font));
 }
 
 //==================================================================

@@ -105,7 +105,9 @@ class KCharSelectItemModel : public QAbstractTableModel
     Q_OBJECT
 public:
     // NerdCharSelect: takes a layout, so groups can start on their own row under a header
-    KCharSelectItemModel(const BlockLayout &layout, const QFont &font, const QFont &emojiFont, QObject *parent);
+    // NerdCharSelect: glyph coverage and Nerd Fonts version come from font; cells are
+    // drawn with drawingFont (KCharSelect::drawingFont(font))
+    KCharSelectItemModel(const BlockLayout &layout, const QFont &font, const QFont &drawingFont, const QFont &emojiFont, QObject *parent);
 
     enum internalRoles {
         CharacterRole = Qt::UserRole,
@@ -123,7 +125,7 @@ public:
         return m_columns;
     }
 
-    void setFont(const QFont &font, const QFont &emojiFont);
+    void setFont(const QFont &font, const QFont &drawingFont, const QFont &emojiFont);
 
     // NerdCharSelect: whether the font used for c has a glyph for it.
     // QFontMetrics::inFontUcs4() also counts fallback fonts.
@@ -167,6 +169,7 @@ private:
 
     BlockLayout m_layout;
     QFont m_font;
+    QFont m_drawingFont; // NerdCharSelect
     QRawFont m_rawFont;
     QFont m_emojiFont;
     int m_columns = 1;

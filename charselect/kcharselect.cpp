@@ -331,11 +331,7 @@ void KCharSelectTable::setFont(const QFont &_font)
 {
     d->font = _font;
     // NerdCharSelect: draw a Nerd Font with its Propo sibling, so wide icons are centered
-    d->drawingFont = _font;
-    const QString drawingFamily = NerdFontsData::drawingFamily(_font.family(), QFontDatabase::families());
-    if (drawingFamily != _font.family()) {
-        d->drawingFont.setFamily(drawingFamily);
-    }
+    d->drawingFont = KCharSelect::drawingFont(_font);
     QTableView::setFont(d->drawingFont);
     // NerdCharSelect: emoji are drawn at the same size with the color emoji font
     d->emojiFont = _font;
@@ -344,7 +340,7 @@ void KCharSelectTable::setFont(const QFont &_font)
         d->emojiFont.setStyleStrategy(QFont::NoFontMerging);
     }
     if (d->model) {
-        d->model->setFont(d->drawingFont, d->emojiFont);
+        d->model->setFont(d->font, d->drawingFont, d->emojiFont);
     }
     d->resizeCells();
 }
@@ -402,7 +398,7 @@ void KCharSelectTable::setContents(const BlockLayout &layout)
     d->chars = layout.chars;
 
     auto oldModel = d->model;
-    d->model = new KCharSelectItemModel(layout, d->drawingFont, d->emojiFont, this);
+    d->model = new KCharSelectItemModel(layout, d->font, d->drawingFont, d->emojiFont, this);
     setModel(d->model);
     connect(d->model, &QAbstractItemModel::layoutChanged, this, [this]() {
         d->applySpans();
@@ -991,6 +987,21 @@ QChar KCharSelect::currentChar() const
 uint KCharSelect::currentCodePoint() const
 {
     return d->charTable->chr();
+}
+
+QFont KCharSelect::drawingFont(const QFont &font)
+{
+    const QString family = NerdFontsData::drawingFamily(font.family(), QFontDatabase::families());
+    if (family == font.family()) {
+        return font;
+    }
+    QFont sibling = font;
+    sibling.setFamily(family);
+    // A sibling from another release may have different glyphs at the same code points
+    if (fontNerdFontsVersion(sibling) != fontNerdFontsVersion(font)) {
+        return font;
+    }
+    return sibling;
 }
 
 QFont KCharSelect::currentFont() const
@@ -2493,10 +2504,15 @@ void KCharSelectPrivate::linkClicked(QUrl url)
 
 ////
 
-KCharSelectItemModel::KCharSelectItemModel(const BlockLayout &layout, const QFont &font, const QFont &emojiFont, QObject *parent)
+KCharSelectItemModel::KCharSelectItemModel(const BlockLayout &layout,
+                                           const QFont &font,
+                                           const QFont &drawingFont,
+                                           const QFont &emojiFont,
+                                           QObject *parent)
     : QAbstractTableModel(parent)
     , m_layout(layout)
     , m_font(font)
+    , m_drawingFont(drawingFont)
     , m_rawFont(QRawFont::fromFont(font))
     , m_emojiFont(emojiFont)
     , m_fontRelease(outdatedFontRelease(font))
@@ -2505,10 +2521,11 @@ KCharSelectItemModel::KCharSelectItemModel(const BlockLayout &layout, const QFon
     updateCells();
 }
 
-void KCharSelectItemModel::setFont(const QFont &font, const QFont &emojiFont)
+void KCharSelectItemModel::setFont(const QFont &font, const QFont &drawingFont, const QFont &emojiFont)
 {
     beginResetModel();
     m_font = font;
+    m_drawingFont = drawingFont;
     m_rawFont = QRawFont::fromFont(font);
     m_emojiFont = emojiFont;
     m_emojiSupported.clear();
@@ -2668,7 +2685,7 @@ QVariant KCharSelectItemModel::data(const QModelIndex &index, int role) const
     }
 
     const uint c = m_layout.chars.at(cell);
-    const QFont &font = usesEmojiFont(c) ? m_emojiFont : m_font;
+    const QFont &font = usesEmojiFont(c) ? m_emojiFont : m_drawingFont;
     if (role == Qt::ToolTipRole) {
         QString result = s_data()->display(c, font) + QLatin1String("<br />") + s_data()->name(c).toHtmlEscaped() + QLatin1String("<br />");
         if (EmojiData::isSequenceId(c)) {
