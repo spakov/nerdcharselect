@@ -32,6 +32,11 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
     fonts that have the selected character
   - Hover a font to preview the table in it; click to use it, including a
     particular style. Right-click a color font to use it for emoji.
+  - A panel below the list about the picked font: a sample in the font itself;
+    for Nerd Fonts, Nerd Fonts' description of it, the original font and version
+    it was patched from and what its variant (no suffix, Mono, Propo) does; what
+    the font says about itself (designer, maker, version, copyright, license);
+    and notable OpenType features (ligatures, stylistic sets, character variants…)
 - "Fonts with This Character" in the info panel, each drawn in that font
 - Emoji use the system's emoji font (fontconfig's `emoji` alias) unless you pick another
 - A "Double-click:" switch next to the text line: **Add to Text** (the classic
@@ -104,8 +109,8 @@ The `upstream` remote tracks https://invent.kde.org/utilities/kcharselect.
 - `charselect/`: the KCharSelect widget, vendored from KDE Frameworks
   KWidgetsAddons under LGPL-2.0-or-later, plus Unicode data under the Unicode
   License v3. See `charselect/UPSTREAM.md`.
-- `nerdfonts/glyphnames.json`, `nerdfonts/i_material.sh` and `nerdfonts/history.tsv`:
-  Nerd Fonts glyph names under the MIT License, Copyright (c) 2014 Ryan L McIntyre.
+- `nerdfonts/glyphnames.json`, `nerdfonts/i_material.sh`, `nerdfonts/history.tsv`
+  and `nerdfonts/fonts.json`: Nerd Fonts glyph names and font descriptions under the MIT License, Copyright (c) 2014 Ryan L McIntyre.
   See `nerdfonts/README.md`.
 - `unicode/`: Unicode 18.0 ages, Emoji 18.0 data and CLDR 49 emoji keywords
   under the Unicode License v3. No emoji images are included. See `unicode/README.md`.

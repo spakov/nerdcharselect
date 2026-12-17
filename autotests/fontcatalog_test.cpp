@@ -19,7 +19,99 @@ class FontCatalogTest : public QObject
 {
     Q_OBJECT
 
+private:
+    // An OpenType 'name' table from {platform, encoding, language, name ID, text} records
+    struct NameRecord {
+        int platform, encoding, language, nameId;
+        QString text;
+    };
+    static QByteArray nameTable(const QList<NameRecord> &records)
+    {
+        auto u16 = [](QByteArray &out, int v) {
+            out.append(char(v >> 8));
+            out.append(char(v & 0xff));
+        };
+        QByteArray storage;
+        QByteArray table;
+        u16(table, 0);
+        u16(table, records.size());
+        u16(table, 6 + 12 * records.size());
+        for (const NameRecord &r : records) {
+            QByteArray bytes;
+            if (r.platform == 1) {
+                bytes = r.text.toLatin1();
+            } else {
+                for (QChar ch : r.text) {
+                    u16(bytes, ch.unicode());
+                }
+            }
+            u16(table, r.platform);
+            u16(table, r.encoding);
+            u16(table, r.language);
+            u16(table, r.nameId);
+            u16(table, bytes.size());
+            u16(table, storage.size());
+            storage += bytes;
+        }
+        return table + storage;
+    }
+
 private Q_SLOTS:
+    void nameStrings()
+    {
+        const QByteArray table = nameTable({
+            {1, 0, 0, 0, QStringLiteral("Mac copyright")},
+            {3, 1, 0x0407, 0, QStringLiteral("German copyright")},
+            {3, 1, 0x0409, 0, QStringLiteral("© 2000 Someone")},
+            {1, 0, 0, 9, QStringLiteral("Mac-only designer")},
+            {3, 1, 0x0409, 10, QStringLiteral("  A font  ")},
+            {3, 1, 0x0409, 19, QString()}, // empty
+        });
+        const QHash<int, QString> names = FontCatalog::nameStrings(table);
+        QCOMPARE(names.value(FontCatalog::Copyright), QStringLiteral("© 2000 Someone"));
+        QCOMPARE(names.value(FontCatalog::Designer), QStringLiteral("Mac-only designer"));
+        QCOMPARE(names.value(FontCatalog::Description), QStringLiteral("A font"));
+        QVERIFY(!names.contains(FontCatalog::SampleText));
+        QVERIFY(FontCatalog::nameStrings(QByteArray()).isEmpty());
+        QVERIFY(FontCatalog::nameStrings(table.left(20)).isEmpty()); // truncated
+    }
+
+    void layoutFeatures()
+    {
+        // GSUB header (version 1.0, script list 0, feature list at 10), then the
+        // feature list: count, then {tag, offset} records
+        QByteArray table("\x00\x01\x00\x00\x00\x00\x00\x0a\x00\x00", 10);
+        table += QByteArray("\x00\x04", 2);
+        for (const char *tag : {"liga", "ss02", "calt", "liga"}) {
+            table += QByteArray(tag, 4) + QByteArray("\x00\x00", 2);
+        }
+        QCOMPARE(FontCatalog::layoutFeatures(table), (QStringList{QStringLiteral("calt"), QStringLiteral("liga"), QStringLiteral("ss02")}));
+        QCOMPARE(FontCatalog::layoutFeatures(table.left(20)), (QStringList{QStringLiteral("liga")})); // truncated
+        QVERIFY(FontCatalog::layoutFeatures(QByteArray()).isEmpty());
+    }
+
+    void describeFeatures()
+    {
+        const QStringList tags{QStringLiteral("aalt"),
+                               QStringLiteral("calt"),
+                               QStringLiteral("ccmp"),
+                               QStringLiteral("cv01"),
+                               QStringLiteral("kern"),
+                               QStringLiteral("liga"),
+                               QStringLiteral("ss01"),
+                               QStringLiteral("ss02"),
+                               QStringLiteral("ss07"),
+                               QStringLiteral("zero")};
+        const QStringList lines = FontCatalog::describeFeatures(tags);
+        QCOMPARE(lines.size(), 5);
+        QCOMPARE(lines.at(0), QStringLiteral("Ligatures (calt, liga)"));
+        QVERIFY(lines.at(1).contains(QStringLiteral("ss01–ss07")));
+        QVERIFY(lines.at(2).contains(QStringLiteral("cv01")));
+        QCOMPARE(lines.at(3), QStringLiteral("Alternate zero (zero)"));
+        QCOMPARE(lines.at(4), QStringLiteral("Kerning (kern)"));
+        QVERIFY(FontCatalog::describeFeatures({QStringLiteral("ccmp"), QStringLiteral("locl")}).isEmpty());
+    }
+
     void parentFamily()
     {
         const QStringList names{QStringLiteral("Noto Sans"),

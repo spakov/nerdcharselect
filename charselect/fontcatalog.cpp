@@ -5,7 +5,9 @@
 
 #include "fontcatalog_p.h"
 
+#include <QCoreApplication>
 #include <QFontDatabase>
+#include <QRegularExpression>
 #include <QHash>
 
 #include <algorithm>
@@ -319,6 +321,147 @@ QStringList FontCatalog::badges(const Family &family)
     }
     result += family.formats;
     return result;
+}
+
+namespace
+{
+int u16At(const QByteArray &data, int pos)
+{
+    if (pos < 0 || pos + 2 > data.size()) {
+        return -1;
+    }
+    return (uchar(data.at(pos)) << 8) | uchar(data.at(pos + 1));
+}
+} // namespace
+
+QHash<int, QString> FontCatalog::nameStrings(const QByteArray &table)
+{
+    // format, count, string offset, then 12-byte records
+    // {platform, encoding, language, name ID, length, offset}
+    QHash<int, QString> result;
+    QHash<int, int> rank;
+    const int count = u16At(table, 2);
+    const int storage = u16At(table, 4);
+    for (int i = 0; i < count; ++i) {
+        const int record = 6 + 12 * i;
+        const int platform = u16At(table, record);
+        const int encoding = u16At(table, record + 2);
+        const int language = u16At(table, record + 4);
+        const int nameId = u16At(table, record + 6);
+        const int length = u16At(table, record + 8);
+        const int offset = u16At(table, record + 10);
+        if (nameId < 0 || length < 0 || offset < 0 || storage < 0 || storage + offset + length > table.size()) {
+            continue;
+        }
+        int recordRank = 0;
+        if (platform == 3 && (encoding == 1 || encoding == 10)) {
+            recordRank = language == 0x0409 ? 4 : 3;
+        } else if (platform == 0) {
+            recordRank = 2;
+        } else if (platform == 1 && encoding == 0) {
+            recordRank = 1;
+        }
+        if (recordRank <= rank.value(nameId, 0)) {
+            continue;
+        }
+        const QByteArray raw = table.mid(storage + offset, length);
+        QString text;
+        if (platform == 1) {
+            text = QString::fromLatin1(raw); // Mac Roman; close enough for ASCII
+        } else {
+            QList<char16_t> units;
+            for (int j = 0; j + 1 < raw.size(); j += 2) {
+                units.append(char16_t((uchar(raw.at(j)) << 8) | uchar(raw.at(j + 1))));
+            }
+            text = QString::fromUtf16(units.constData(), units.size());
+        }
+        text = text.trimmed();
+        if (!text.isEmpty()) {
+            result.insert(nameId, text);
+            rank.insert(nameId, recordRank);
+        }
+    }
+    return result;
+}
+
+QStringList FontCatalog::layoutFeatures(const QByteArray &table)
+{
+    // GSUB/GPOS header: version (2 x uint16), script list offset, feature list
+    // offset; the feature list is a count and 6-byte records {tag, offset}
+    QStringList tags;
+    const int featureList = u16At(table, 6);
+    const int count = u16At(table, featureList);
+    if (featureList <= 0 || count < 0) {
+        return tags;
+    }
+    for (int i = 0; i < count; ++i) {
+        const int record = featureList + 2 + 6 * i;
+        if (record + 4 > table.size()) {
+            break;
+        }
+        const QString tag = QString::fromLatin1(table.mid(record, 4));
+        if (!tags.contains(tag)) {
+            tags.append(tag);
+        }
+    }
+    tags.sort();
+    return tags;
+}
+
+QStringList FontCatalog::describeFeatures(const QStringList &tags)
+{
+    auto tr = [](const char *text, int n = -1) {
+        return QCoreApplication::translate("FontCatalog", text, nullptr, n);
+    };
+    auto present = [&tags](std::initializer_list<const char *> wanted) {
+        QStringList found;
+        for (const char *tag : wanted) {
+            if (tags.contains(QLatin1String(tag))) {
+                found.append(QLatin1String(tag));
+            }
+        }
+        return found;
+    };
+    auto numbered = [&tags](const QString &prefix) {
+        static const QRegularExpression digits(QStringLiteral("^\\d\\d$"));
+        QStringList found;
+        for (const QString &tag : tags) {
+            if (tag.startsWith(prefix) && digits.match(tag.mid(prefix.size())).hasMatch()) {
+                found.append(tag);
+            }
+        }
+        return found;
+    };
+    auto range = [](const QStringList &found) {
+        return found.size() == 1 ? found.first() : found.first() + QStringLiteral("–") + found.last();
+    };
+
+    QStringList lines;
+    if (const QStringList found = present({"calt", "clig", "dlig", "liga"}); !found.isEmpty()) {
+        lines.append(tr("Ligatures (%1)").arg(found.join(QStringLiteral(", "))));
+    }
+    if (const QStringList found = numbered(QStringLiteral("ss")); !found.isEmpty()) {
+        lines.append(tr("%n stylistic set(s) (%1)", found.size()).arg(range(found)));
+    }
+    if (const QStringList found = numbered(QStringLiteral("cv")); !found.isEmpty()) {
+        lines.append(tr("%n character variant(s) (%1)", found.size()).arg(range(found)));
+    }
+    if (tags.contains(QLatin1String("zero"))) {
+        lines.append(tr("Alternate zero (zero)"));
+    }
+    if (const QStringList found = present({"lnum", "onum", "pnum", "tnum"}); !found.isEmpty()) {
+        lines.append(tr("Figure styles (%1)").arg(found.join(QStringLiteral(", "))));
+    }
+    if (const QStringList found = present({"c2sc", "smcp"}); !found.isEmpty()) {
+        lines.append(tr("Small caps (%1)").arg(found.join(QStringLiteral(", "))));
+    }
+    if (const QStringList found = present({"frac", "subs", "sups"}); !found.isEmpty()) {
+        lines.append(tr("Fractions, superscripts and subscripts (%1)").arg(found.join(QStringLiteral(", "))));
+    }
+    if (tags.contains(QLatin1String("kern"))) {
+        lines.append(tr("Kerning (kern)"));
+    }
+    return lines;
 }
 
 } // namespace NerdCharSelect

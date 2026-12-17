@@ -6,6 +6,8 @@
 #ifndef FONTCATALOG_P_H
 #define FONTCATALOG_P_H
 
+#include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -75,6 +77,30 @@ public:
 
     // Whether fonts come from fontconfig (with formats, color and coverage)
     static bool hasFontconfig();
+
+    // OpenType 'name' table IDs shown in the Fonts tab
+    enum NameId {
+        Copyright = 0,
+        Version = 5,
+        Manufacturer = 8,
+        Designer = 9,
+        Description = 10,
+        VendorUrl = 11,
+        DesignerUrl = 12,
+        License = 13,
+        LicenseUrl = 14,
+        SampleText = 19,
+    };
+    // Strings from an OpenType 'name' table by name ID, preferring Windows
+    // US English, then other Windows and Unicode records, then Macintosh Roman
+    static QHash<int, QString> nameStrings(const QByteArray &table);
+
+    // Feature tags in an OpenType GSUB or GPOS table, sorted, e.g. {"calt", "liga", "ss01"}
+    static QStringList layoutFeatures(const QByteArray &table);
+
+    // Readable lines for feature tags, e.g. "Ligatures (calt, liga)",
+    // "7 stylistic sets (ss01–ss07)"; shaping and other technical features are left out
+    static QStringList describeFeatures(const QStringList &tags);
 };
 
 } // namespace NerdCharSelect
