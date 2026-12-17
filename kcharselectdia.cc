@@ -20,6 +20,9 @@ using namespace Qt::Literals::StringLiterals;
 #include <QToolButton>
 #include <QUrl>
 #include <QDir>
+#include <QFile>
+#include <QStandardPaths>
+#include <QXmlStreamReader>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QIcon>
@@ -29,9 +32,6 @@ using namespace Qt::Literals::StringLiterals;
 #include <QTextDocumentFragment>
 
 #include <KActionCollection>
-#include <KBookmarkManager>
-#include <KBookmarkMenu>
-#include <KBookmarkOwner>
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
@@ -48,74 +48,6 @@ using namespace Qt::Literals::StringLiterals;
 
 using NerdCharSelect::EmojiData;
 using NerdCharSelect::glyphText;
-
-class KCharSelectBookmarkOwner : public KBookmarkOwner
-{
-public:
-    KCharSelectBookmarkOwner(KCharSelectDia *dia)
-        : d(dia)
-    {
-    }
-    ~KCharSelectBookmarkOwner() override
-    {
-    }
-
-    QString currentTitle() const override
-    {
-        const uint id = d->charSelect->currentCodePoint();
-        const char32_t ucs4 = id;
-        if (EmojiData::isSequenceId(id) || QChar::isPrint(ucs4)) {
-            return glyphText(id) + QLatin1Char(' ') + formatCodePoints(id);
-        } else {
-            return formatCodePoints(id);
-        }
-    }
-
-    QUrl currentUrl() const override
-    {
-        return QUrl(formatCodePoints(d->charSelect->currentCodePoint()));
-    }
-
-    void openBookmark(const KBookmark &bm, Qt::MouseButtons, Qt::KeyboardModifiers) override
-    {
-        // NerdCharSelect: an emoji sequence is bookmarked as "U+1F44B+1F3FB"
-        QString c = bm.url().toString(QUrl::PreferLocalFile | QUrl::RemoveScheme);
-        if (!c.startsWith(QLatin1String("U+"))) {
-            return;
-        }
-        const QStringList parts = c.mid(2).split(QLatin1Char('+'), Qt::SkipEmptyParts);
-        QList<uint> codePoints;
-        for (const QString &part : parts) {
-            codePoints.append(part.toUInt(nullptr, 16));
-        }
-        if (codePoints.size() == 1) {
-            d->charSelect->setCurrentCodePoint(codePoints.first());
-        } else if (codePoints.size() > 1) {
-            const int emoji = EmojiData::indexOfText(QString::fromUcs4(reinterpret_cast<const char32_t *>(codePoints.constData()), codePoints.size()));
-            if (emoji != -1) {
-                d->charSelect->setCurrentCodePoint(EmojiData::id(emoji));
-            }
-        }
-    }
-
-private:
-    static QString formatCodePoints(uint id)
-    {
-        QStringList codes;
-        const QList<uint> codePoints = EmojiData::isSequenceId(id) ? EmojiData::codePoints(EmojiData::indexOf(id)) : QList<uint>{id};
-        for (uint ucs4 : codePoints) {
-            QString c = QString::number(ucs4, 16).toUpper();
-            while (c.length() < 4) {
-                c.prepend(QLatin1Char('0'));
-            }
-            codes.append(c);
-        }
-        return u"U+"_s + codes.join(QLatin1Char('+'));
-    }
-
-private:
-    KCharSelectDia *d;
-};
 
 /******************************************************************/
 /* class KCharSelectDia                                           */
@@ -323,26 +255,53 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     colorSelectionMenu->menu()->setTitle(i18n("&Window Color Scheme"));
     actionCollection()->addAction(u"colorscheme_menu"_s, colorSelectionMenu);
 
-    QString filename = QStandardPaths::locate(QStandardPaths::GenericDataLocation, u"nerdcharselect/bookmarks.xml"_s);
-    if (filename.isEmpty()) {
-        filename = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/nerdcharselect"_s;
-        QDir().mkpath(filename);
-        filename += u"/bookmarks.xml"_s;
+    // NerdCharSelect: favorites replace bookmarks; bring old bookmarks over once
+    if (gr.hasKey("favorites")) {
+        charSelect->setFavorites(gr.readEntry("favorites", QStringList()));
+    } else {
+        charSelect->setFavorites(importedBookmarks());
     }
-
-    bookmarkManager = new KBookmarkManager(filename, this);
-
-    action = actionCollection()->addAction(u"bookmarks"_s);
-    action->setText(i18n("Bookmarks"));
-    QMenu *bmmenu = new QMenu(this);
-    action->setMenu(bmmenu);
-
-    KBookmarkMenu *bm = new KBookmarkMenu(bookmarkManager, new KCharSelectBookmarkOwner(this), bmmenu);
-    actionCollection()->addActions(bmmenu->actions());
-
-    bm->setParent(this);
+    connect(charSelect, &KCharSelect::favoritesChanged, this, [](const QStringList &texts) {
+        KConfigGroup group = KSharedConfig::openConfig()->group(u"General"_s);
+        group.writeEntry("favorites", texts);
+        group.sync();
+    });
 
     setupGUI(ToolBar | Keys | Save | Create);
+}
+
+//==================================================================
+// NerdCharSelect: the characters bookmarked before favorites existed, as text.
+// Bookmarks were "U+EA75" or, for emoji sequences, "U+1F44B+1F3FB". The file is
+// left in place.
+QStringList KCharSelectDia::importedBookmarks()
+{
+    QStringList texts;
+    QFile file(QStandardPaths::locate(QStandardPaths::GenericDataLocation, u"nerdcharselect/bookmarks.xml"_s));
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly)) {
+        return texts;
+    }
+    QXmlStreamReader xml(&file);
+    while (!xml.atEnd() && !xml.hasError()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QLatin1String("bookmark")) {
+            const QString href = xml.attributes().value(QLatin1String("href")).toString();
+            if (href.startsWith(QLatin1String("U+"))) {
+                QList<char32_t> codePoints;
+                for (const QString &part : href.mid(2).split(QLatin1Char('+'), Qt::SkipEmptyParts)) {
+                    bool ok = false;
+                    const uint cp = part.toUInt(&ok, 16);
+                    if (ok && cp <= QChar::LastValidCodePoint) {
+                        codePoints.append(char32_t(cp));
+                    }
+                }
+                if (!codePoints.isEmpty()) {
+                    texts.append(QString::fromUcs4(codePoints.constData(), codePoints.size()));
+                }
+            }
+        }
+    }
+    return texts;
 }
 
 //==================================================================

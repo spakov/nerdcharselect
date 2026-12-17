@@ -10,7 +10,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 
-#include <KBookmarkManager>
 #include <KXmlGuiWindow>
 
 #include "charselect/charescapes.h"
@@ -29,8 +28,6 @@ class KCharSelectDia : public KXmlGuiWindow
 public:
     explicit KCharSelectDia(QWidget *parent = nullptr);
 
-    friend class KCharSelectBookmarkOwner;
-
 protected:
     void closeEvent(QCloseEvent *event) override;
 
@@ -42,7 +39,6 @@ protected:
     char32_t vChr;
     QFont vFont;
     bool _rtl;
-    KBookmarkManager *bookmarkManager;
 
 protected Q_SLOTS:
     void charChanged(char32_t _chr);
@@ -66,6 +62,7 @@ protected Q_SLOTS:
 
 private:
     QString stringToCopy();
+    static QStringList importedBookmarks();
     void setClipboardText(const QString &text);
     void setLineEditFont(const QFont &font);
 

@@ -36,7 +36,6 @@ find_package(Fontconfig)
 set_package_properties(Fontconfig PROPERTIES TYPE RECOMMENDED PURPOSE "Font details and character coverage in the Fonts tab")
 
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
-    Bookmarks
     CoreAddons
     Crash
     I18n
@@ -156,7 +155,6 @@ target_sources(nerdcharselect PRIVATE
 
 target_link_libraries(nerdcharselect
     charselect
-    KF6::Bookmarks
     KF6::CoreAddons
     KF6::Crash
     KF6::I18n
@@ -164,7 +162,6 @@ target_link_libraries(nerdcharselect
     KF6::XmlGui
     KF6::ConfigWidgets
     KF6::IconThemes
-    KF6::BookmarksWidgets
 )
 
 install(TARGETS nerdcharselect ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})

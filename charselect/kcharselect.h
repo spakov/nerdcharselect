@@ -264,7 +264,27 @@ public Q_SLOTS:
      */
     void setEmojiFontFamily(const QString &family);
 
+    /*!
+     * NerdCharSelect: the favorites, in the order they were added, as their text
+     * (a character or an emoji sequence), so they survive data updates
+     */
+    QStringList favorites() const;
+    /*!
+     * NerdCharSelect: replace the favorites with \a texts; text that isn't one
+     * character or a known emoji sequence is skipped
+     */
+    void setFavorites(const QStringList &texts);
+    // NerdCharSelect: whether \a codePoint (or emoji sequence ID) is a favorite
+    bool isFavorite(uint codePoint) const;
+    // NerdCharSelect: add \a codePoint to the end of the favorites, or remove it
+    void setFavorite(uint codePoint, bool favorite);
+
 Q_SIGNALS:
+    /*!
+     * NerdCharSelect: the favorites changed, from the widget or setFavorite()
+     */
+    void favoritesChanged(const QStringList &texts);
+
     /*!
      * NerdCharSelect: the emoji font was changed from the Fonts tab; \a family is
      * empty for the system's emoji font

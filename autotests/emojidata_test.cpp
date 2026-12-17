@@ -9,6 +9,7 @@
 
 #include <QAction>
 #include <QLineEdit>
+#include <QSignalSpy>
 #include <QTest>
 #include <QTreeView>
 
@@ -261,7 +262,8 @@ private Q_SLOTS:
         for (int row = 0; row < model->rowCount(); ++row) {
             top.append(model->index(row, 0).data().toString());
         }
-        QCOMPARE(top, (QStringList{QStringLiteral("Nerd Fonts"), QStringLiteral("Emoji"), QStringLiteral("Unicode"), QStringLiteral("Versions")}));
+        QCOMPARE(top,
+                 (QStringList{QStringLiteral("Favorites"), QStringLiteral("Nerd Fonts"), QStringLiteral("Emoji"), QStringLiteral("Unicode"), QStringLiteral("Versions")}));
 
         // A section shows all its blocks, each under a header
         tree->setCurrentIndex(find(QStringLiteral("Emoji")));
@@ -281,6 +283,7 @@ private Q_SLOTS:
         QVERIFY(!find(QStringLiteral("Emoji 17.0")).isValid());
         QVERIFY(!find(QStringLiteral("Devicons")).isValid());
         QCOMPARE(model->index(0, 0).data().toString(), QStringLiteral("Characters matching “emoji 18”"));
+        QVERIFY(find(QStringLiteral("Favorites")).isValid()); // never filtered out
         tree->setCurrentIndex(find(QStringLiteral("Emoji 18.0")));
         QVERIFY(selector.displayedCodePoints().contains(0x1FAEB));
         search->clear();
@@ -294,6 +297,51 @@ private Q_SLOTS:
         QVERIFY(toggle && toggle->isChecked());
         toggle->setChecked(false);
         QVERIFY(sidebar->isHidden());
+    }
+
+    void favorites()
+    {
+        KCharSelect selector(nullptr, nullptr);
+        selector.setAllPlanesEnabled(true);
+        QSignalSpy changed(&selector, &KCharSelect::favoritesChanged);
+        const QString wave = QString::fromUcs4(U"\U0001F44B\U0001F3FB", 2); // a sequence
+        const uint waveId = EmojiData::id(EmojiData::indexOfText(wave));
+
+        // Text round-trips; unknown multi-character text and duplicates are skipped
+        selector.setFavorites({QString::fromUcs4(U"\U000F0369", 1), wave, QStringLiteral("ab"), QStringLiteral("A"), QStringLiteral("A")});
+        QCOMPARE(selector.favorites(), (QStringList{QString::fromUcs4(U"\U000F0369", 1), wave, QStringLiteral("A")}));
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(selector.isFavorite(0xF0369));
+        QVERIFY(selector.isFavorite(waveId));
+        selector.setFavorites(selector.favorites()); // no change, no signal
+        QCOMPARE(changed.size(), 1);
+
+        // The Favorites node shows them in order, and follows changes
+        auto *tree = selector.findChild<QTreeView *>(QStringLiteral("sidebarTree"));
+        const QModelIndex node = tree->model()->index(0, 0);
+        QCOMPARE(node.data().toString(), QStringLiteral("Favorites"));
+        tree->setCurrentIndex(node);
+        QCOMPARE(selector.displayedCodePoints(), (QList<uint>{0xF0369, waveId, 'A'}));
+        QCOMPARE(node.siblingAtColumn(1).data().toString(), QStringLiteral("3"));
+        selector.setFavorite('B', true);
+        QCOMPARE(selector.displayedCodePoints(), (QList<uint>{0xF0369, waveId, 'A', 'B'}));
+        QCOMPARE(node.siblingAtColumn(1).data().toString(), QStringLiteral("4"));
+        QCOMPARE(changed.size(), 2);
+
+        // The action stars and unstars the current character
+        auto *action = selector.findChild<QAction *>(QStringLiteral("toggle_favorite"));
+        QVERIFY(action);
+        selector.setCurrentCodePoint('A');
+        QVERIFY(action->isChecked());
+        action->trigger();
+        QVERIFY(!selector.isFavorite('A'));
+        QCOMPARE(selector.displayedCodePoints(), (QList<uint>{0xF0369, waveId, 'B'}));
+        QCOMPARE(selector.currentCodePoint(), uint('B')); // took A's place
+        QVERIFY(action->isChecked());
+        selector.setCurrentCodePoint('C');
+        QVERIFY(!action->isChecked());
+        action->trigger();
+        QCOMPARE(selector.favorites().last(), QStringLiteral("C"));
     }
 };
 

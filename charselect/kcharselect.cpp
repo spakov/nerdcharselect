@@ -211,6 +211,9 @@ public:
     QStandardItemModel *sidebarModel = nullptr;
     QSortFilterProxyModel *sidebarFilter = nullptr;
     QStandardItem *searchItem = nullptr; // "Characters matching …", while there is search text
+    QStandardItem *favoritesItem = nullptr; // NerdCharSelect: "Favorites", at the top
+    QList<uint> favorites; // NerdCharSelect: code points or emoji sequence IDs, oldest first
+    QAction *favoriteAction = nullptr; // NerdCharSelect: toggles the current character
     QHash<int, QStandardItem *> blockItems;
     QPersistentModelIndex currentNode; // source index of the node shown in the table
     bool syncingSidebar = false; // ignore the tree's selection changes we cause ourselves
@@ -260,6 +263,7 @@ public:
     void buildSidebar();
     void nodeActivated(const QModelIndex &proxyIndex);
     void showNode(QStandardItem *item);
+    void favoritesUpdated(); // NerdCharSelect: refresh what shows the favorites
     void selectNode(QStandardItem *item); // make it current in the tree, which shows it
     void syncTreeToCurrentNode(); // select currentNode in the tree without showing it again
     void showBlock(int block);
@@ -626,6 +630,7 @@ enum SidebarRole {
 };
 
 enum class NodeKind {
+    Favorites, // NerdCharSelect: the favorites, in the order they were added
     Search, // "Characters matching …"
     AllUnicode, // every Unicode block, with block headers
     Section, // the blocks of a section, with block headers
@@ -644,7 +649,8 @@ protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override
     {
         const QModelIndex index = sourceModel()->index(row, 0, parent);
-        if (index.data(NodeKindRole).toInt() == int(NodeKind::Search)) {
+        const int kind = index.data(NodeKindRole).toInt();
+        if (kind == int(NodeKind::Search) || kind == int(NodeKind::Favorites)) {
             return true;
         }
         return QSortFilterProxyModel::filterAcceptsRow(row, parent);
@@ -662,6 +668,14 @@ public:
     void clearCounts()
     {
         m_counts.clear();
+    }
+
+    // Recompute one row's second column, such as the favorites count
+    void refreshCount(QStandardItem *item)
+    {
+        m_counts.remove(item);
+        const QModelIndex count = item->index().siblingAtColumn(1);
+        Q_EMIT dataChanged(count, count);
     }
 
     QVariant data(const QModelIndex &index, int role) const override
@@ -769,6 +783,18 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
     d->showSidebarAction->setChecked(true);
     connect(d->showSidebarAction, &QAction::toggled, d->sidebar, &QWidget::setVisible);
     attachToActionParent(d->showSidebarAction, actionParent, {QKeySequence(Qt::Key_F9)});
+
+    // NerdCharSelect: star the current character
+    d->favoriteAction = new QAction(this);
+    d->favoriteAction->setObjectName(QStringLiteral("toggle_favorite"));
+    d->favoriteAction->setText(tr("&Favorite", "@action:inmenu"));
+    d->favoriteAction->setToolTip(tr("Add the character to Favorites, or remove it", "@info:tooltip"));
+    d->favoriteAction->setIcon(QIcon::fromTheme(QStringLiteral("starred-symbolic")));
+    d->favoriteAction->setCheckable(true);
+    connect(d->favoriteAction, &QAction::triggered, this, [this](bool checked) {
+        setFavorite(d->charTable->chr(), checked);
+    });
+    attachToActionParent(d->favoriteAction, actionParent, {QKeySequence(Qt::CTRL | Qt::Key_D)});
 
     QHBoxLayout *comboLayout = new QHBoxLayout();
 
@@ -888,6 +914,19 @@ void KCharSelect::initWidget(const Controls controls, QObject *actionParent)
 
     d->charTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
+    // NerdCharSelect: right-click a character to star it
+    d->charTable->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(d->charTable, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex index = d->charTable->indexAt(pos);
+        if (!index.isValid() || index.data(KCharSelectItemModel::HeaderRole).toBool()) {
+            return;
+        }
+        d->charTable->setCurrentIndex(index);
+        QMenu menu(d->charTable);
+        menu.addAction(d->favoriteAction);
+        menu.exec(d->charTable->viewport()->mapToGlobal(pos));
+    });
+
     setCurrentFont(QFont());
 
     connect(d->charTable, &KCharSelectTable::focusItemChanged, this, [this](uint c) {
@@ -1002,6 +1041,83 @@ QFont KCharSelect::drawingFont(const QFont &font)
         return font;
     }
     return sibling;
+}
+
+QStringList KCharSelect::favorites() const
+{
+    QStringList texts;
+    for (uint c : std::as_const(d->favorites)) {
+        texts.append(glyphText(c));
+    }
+    return texts;
+}
+
+void KCharSelect::setFavorites(const QStringList &texts)
+{
+    QList<uint> favorites;
+    for (const QString &text : texts) {
+        uint c = 0;
+        const int emoji = EmojiData::indexOfText(text);
+        if (emoji != -1) {
+            c = EmojiData::id(emoji);
+        } else if (const QList<uint> ucs4 = text.toUcs4(); ucs4.size() == 1) {
+            c = ucs4.first();
+        }
+        if (c != 0 && !favorites.contains(c)) {
+            favorites.append(c);
+        }
+    }
+    if (favorites == d->favorites) {
+        return;
+    }
+    d->favorites = favorites;
+    d->favoritesUpdated();
+}
+
+bool KCharSelect::isFavorite(uint codePoint) const
+{
+    return d->favorites.contains(codePoint);
+}
+
+void KCharSelect::setFavorite(uint codePoint, bool favorite)
+{
+    if (favorite == d->favorites.contains(codePoint)) {
+        return;
+    }
+    if (favorite) {
+        d->favorites.append(codePoint);
+    } else {
+        d->favorites.removeAll(codePoint);
+    }
+    d->favoritesUpdated();
+}
+
+void KCharSelectPrivate::favoritesUpdated()
+{
+    const uint c = charTable->chr();
+    if (favoritesItem) {
+        static_cast<SidebarModel *>(sidebarModel)->refreshCount(favoritesItem);
+        // Showing the favorites: show the change, keeping the same character if it's still there
+        if (!searchMode && currentNode.isValid() && currentNode == QPersistentModelIndex(favoritesItem->index())) {
+            const qsizetype oldPos = charTable->displayedChars().indexOf(c);
+            const BlockLayout layout = layoutForNode(favoritesItem);
+            charTable->setContents(layout);
+            Q_EMIT q->displayedCharsChanged();
+            if (layout.chars.contains(c)) {
+                charTable->setChar(c);
+            } else if (!layout.chars.isEmpty()) {
+                // The current one was removed: the one that took its place
+                charTable->setChar(layout.chars.at(qBound(qsizetype(0), oldPos, layout.chars.size() - 1)));
+            }
+        }
+    }
+    if (favoriteAction) {
+        favoriteAction->setChecked(favorites.contains(charTable->chr()));
+    }
+    if (detailBrowser) {
+        slotUpdateUnicode(charTable->chr());
+    }
+    Q_EMIT q->favoritesChanged(q->favorites());
 }
 
 QFont KCharSelect::currentFont() const
@@ -1182,6 +1298,10 @@ void KCharSelectPrivate::updateCurrentChar(uint c)
         Q_EMIT q->currentCharChanged(QChar(c));
     }
     Q_EMIT q->currentCodePointChanged(c);
+    if (favoriteAction) {
+        favoriteAction->setChecked(favorites.contains(c));
+        favoriteAction->setEnabled(s_data()->isPrint(c));
+    }
     // NerdCharSelect: keep the Fonts tab's "has the selected character" filter current
     if (filterHasGlyph && filterHasGlyph->isChecked()) {
         applyFontFilter();
@@ -1263,6 +1383,15 @@ void KCharSelectPrivate::slotUpdateUnicode(uint c)
         codes.append(s_data()->formatCode(cp));
     }
     html += codes.join(QLatin1Char(' ')) + QLatin1String("<br />");
+
+    // NerdCharSelect: star or unstar it from here too
+    if (s_data()->isPrint(c)) {
+        if (favorites.contains(c)) {
+            html += QStringLiteral("★ ") + tr("In favorites") + QStringLiteral(" · <a href=\"favorite:\">") + tr("Remove") + QLatin1String("</a><br />");
+        } else {
+            html += QStringLiteral("<a href=\"favorite:\">☆ ") + tr("Add to favorites") + QLatin1String("</a><br />");
+        }
+    }
 
     // NerdCharSelect: say when the glyph comes from a fallback font
     if (drawnAsEmoji) {
@@ -1631,6 +1760,7 @@ void KCharSelectPrivate::buildSidebar()
     sidebarModel->setColumnCount(2);
     blockItems.clear();
     searchItem = nullptr;
+    favoritesItem = nullptr;
     currentNode = QPersistentModelIndex();
 
     auto node = [](const QString &name, NodeKind kind, int arg, const QString &icon = QString()) {
@@ -1665,6 +1795,10 @@ void KCharSelectPrivate::buildSidebar()
     };
     using Extra = KCharSelectData::ExtraSection;
     QStandardItem *root = sidebarModel->invisibleRootItem();
+
+    // NerdCharSelect: favorites first, so they are a click away
+    favoritesItem = node(tr("Favorites", "sidebar"), NodeKind::Favorites, 0, QStringLiteral("starred-symbolic"));
+    append(root, favoritesItem);
 
     // Nerd Fonts and emoji are mostly outside the BMP
     if (allPlanesEnabled) {
@@ -1719,6 +1853,8 @@ int KCharSelectPrivate::nodeCount(QStandardItem *item)
         }
         return count;
     }
+    case NodeKind::Favorites:
+        return layoutForNode(item).chars.size();
     case NodeKind::Search:
     case NodeKind::FirstChild:
         break;
@@ -1730,7 +1866,13 @@ BlockLayout KCharSelectPrivate::layoutForNode(QStandardItem *item)
 {
     const auto kind = NodeKind(item->data(NodeKindRole).toInt());
     BlockLayout layout;
-    if (kind == NodeKind::Block) {
+    if (kind == NodeKind::Favorites) {
+        layout.chars = favorites;
+        // Draw them with the emoji font only if they are all emoji
+        layout.emoji = !favorites.isEmpty() && std::all_of(favorites.cbegin(), favorites.cend(), [](uint c) {
+            return EmojiData::isSequenceId(c) || EmojiData::indexForCodePoint(c) != -1;
+        });
+    } else if (kind == NodeKind::Block) {
         layout = s_data()->blockLayout(item->data(NodeArgRole).toInt());
     } else if (kind == NodeKind::Section || kind == NodeKind::AllUnicode) {
         // Every block below, each under a header with its name. A block's own groups,
@@ -2479,6 +2621,11 @@ void KCharSelectPrivate::linkClicked(QUrl url)
     }
     if (hex == QLatin1String("fonts-with-character:")) {
         showFontsWithGlyph();
+        return;
+    }
+    if (hex == QLatin1String("favorite:")) {
+        const uint c = charTable->chr();
+        q->setFavorite(c, !favorites.contains(c));
         return;
     }
     // NerdCharSelect: "block:<index>" opens a block, such as the emoji added in a version

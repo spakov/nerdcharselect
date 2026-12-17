@@ -37,11 +37,15 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
 - A "Double-click:" switch next to the text line: **Add to Text** (the classic
   compose-then-copy) or **Copy**, which puts the character straight on the
   clipboard. Enter and Space follow it too; it's remembered between runs.
+- Favorites: star a character or emoji (Ctrl+D, right-click it, Edit → Favorite,
+  or "Add to favorites" in the info panel) and it's listed under ★ Favorites at
+  the top of the sidebar. With double-click set to Copy, that makes a quick
+  picker. Favorites replace KCharSelect's bookmarks, which are imported once.
 - Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape
   sequences (Python/C/Bash, JSON/JavaScript, Rust/Swift/Lua, UTF-8 bytes, CSS)
 - An "Emoji" section with one block per emoji group and a header row per
   subgroup, drawn with your color emoji font. Emoji sequences are first-class:
-  select, copy, search (by CLDR name and keywords, or by pasting one) and bookmark them.
+  select, copy, search (by CLDR name and keywords, or by pasting one) and star them.
   Emoji your emoji font can't draw as one glyph are dimmed.
 - Versions everywhere:
   - The info panel says which Unicode version added a character, which emoji
@@ -57,7 +61,7 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
 
 ## Building
 
-Requires Qt 6, KDE Frameworks 6 (Bookmarks, CoreAddons, Crash, I18n,
+Requires Qt 6, KDE Frameworks 6 (CoreAddons, Crash, I18n,
 WidgetsAddons, XmlGui, ConfigWidgets, IconThemes), extra-cmake-modules and
 Python 3 (to generate the Nerd Fonts data at build time). fontconfig is
 recommended: without it, the Fonts tab knows only what Qt does (families,
