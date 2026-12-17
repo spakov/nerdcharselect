@@ -203,6 +203,14 @@ public:
     QFont currentFont() const;
 
     /*!
+     * NerdCharSelect: the font to draw \a font's glyphs with: its Propo sibling for a
+     * Nerd Font without a variant suffix, if installed and made with the same Nerd
+     * Fonts release (see NerdFontsData::drawingFamily()); otherwise \a font itself.
+     * Glyph coverage and version checks always use \a font.
+     */
+    static QFont drawingFont(const QFont &font);
+
+    /*!
      * NerdCharSelect: the color emoji font emoji are drawn with: the one set with
      * setEmojiFontFamily(), or else the system's (fontconfig's "emoji" alias).
      */

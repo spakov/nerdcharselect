@@ -61,8 +61,14 @@ recommended: without it, the Fonts tab knows only what Qt does (families,
 styles, monospace), and there is no per-character font coverage.
 
 Glyphs are drawn with your installed fonts. On first start NerdCharSelect
-picks an installed Nerd Font (preferring the icon-only "Symbols Nerd Font
-Mono") and warns if there is none. Glyphs the selected font lacks are dimmed.
+picks an installed Nerd Font (preferring the icon-only "Symbols Nerd Font")
+and warns if there is none. Glyphs the selected font lacks are dimmed.
+A Nerd Font without a variant suffix gives each icon a one-cell advance and
+lets it spill over, as a terminal wants, so the grid, the text line and the
+details pane draw it with its Propo sibling when installed from the same Nerd
+Fonts release: same icons, centered in their cells and not overlapping the
+next character. Missing-glyph dimming and version highlighting still check the
+font you picked. Pick the Mono or Propo variant to see that one as is.
 Emoji are drawn with the first installed color emoji font of Noto Color Emoji,
 Twemoji, Apple Color Emoji, Segoe UI Emoji and a few others.
 

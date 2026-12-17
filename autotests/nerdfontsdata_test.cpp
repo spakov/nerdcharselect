@@ -211,13 +211,31 @@ private Q_SLOTS:
         using F = QStringList;
         QCOMPARE(NerdFontsData::preferredFontFamily(F{}), QString());
         QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Noto Sans"), QStringLiteral("Hack")}), QString());
-        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font"), QStringLiteral("Hack Nerd Font Mono")}),
-                 QStringLiteral("Hack Nerd Font Mono"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Mono"), QStringLiteral("Hack Nerd Font")}),
+                 QStringLiteral("Hack Nerd Font"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Mono"), QStringLiteral("Hack Nerd Font Propo")}),
+                 QStringLiteral("Hack Nerd Font Propo"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Mono")}), QStringLiteral("Hack Nerd Font Mono"));
         QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Propo")}), QStringLiteral("Hack Nerd Font Propo"));
         QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font Mono"), QStringLiteral("Symbols Nerd Font")}),
                  QStringLiteral("Symbols Nerd Font"));
-        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Symbols Nerd Font"), QStringLiteral("Symbols Nerd Font Mono")}),
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Symbols Nerd Font Mono"), QStringLiteral("Symbols Nerd Font")}),
+                 QStringLiteral("Symbols Nerd Font"));
+        QCOMPARE(NerdFontsData::preferredFontFamily(F{QStringLiteral("Hack Nerd Font"), QStringLiteral("Symbols Nerd Font Mono")}),
                  QStringLiteral("Symbols Nerd Font Mono"));
+    }
+
+    void drawingFamily()
+    {
+        using F = QStringList;
+        const F all{QStringLiteral("Hack Nerd Font"), QStringLiteral("Hack Nerd Font Mono"), QStringLiteral("Hack Nerd Font Propo"),
+                    QStringLiteral("Symbols Nerd Font"), QStringLiteral("Noto Sans")};
+        QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Hack Nerd Font"), all), QStringLiteral("Hack Nerd Font Propo"));
+        QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Hack Nerd Font Mono"), all), QStringLiteral("Hack Nerd Font Mono"));
+        QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Hack Nerd Font Propo"), all), QStringLiteral("Hack Nerd Font Propo"));
+        QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Symbols Nerd Font"), all), QStringLiteral("Symbols Nerd Font")); // no Propo
+        QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Noto Sans"), all), QStringLiteral("Noto Sans"));
+        QCOMPARE(NerdFontsData::drawingFamily(QStringLiteral("Hack Nerd Font"), F{QStringLiteral("Hack Nerd Font")}), QStringLiteral("Hack Nerd Font"));
     }
 
     void findPrefix()

@@ -457,19 +457,38 @@ QString NerdFontsData::versionFromNameTable(const QByteArray &table)
 
 QString NerdFontsData::preferredFontFamily(const QStringList &families)
 {
-    for (const QString &preferred : {QStringLiteral("Symbols Nerd Font Mono"), QStringLiteral("Symbols Nerd Font")}) {
+    for (const QString &preferred : {QStringLiteral("Symbols Nerd Font"), QStringLiteral("Symbols Nerd Font Mono")}) {
         if (families.contains(preferred)) {
             return preferred;
         }
     }
-    for (const QString &needle : {QStringLiteral("Nerd Font Mono"), QStringLiteral("Nerd Font")}) {
-        for (const QString &family : families) {
-            if (family.contains(needle)) {
-                return family;
-            }
+    const QString nerdFont = QStringLiteral("Nerd Font");
+    const QString mono = QStringLiteral(" Nerd Font Mono");
+    for (const QString &family : families) {
+        if (family.endsWith(QLatin1Char(' ') + nerdFont)) {
+            return family;
+        }
+    }
+    for (const QString &family : families) {
+        if (family.contains(nerdFont) && !family.endsWith(mono)) {
+            return family;
+        }
+    }
+    for (const QString &family : families) {
+        if (family.contains(nerdFont)) {
+            return family;
         }
     }
     return QString();
+}
+
+QString NerdFontsData::drawingFamily(const QString &family, const QStringList &families)
+{
+    if (!family.endsWith(QLatin1String(" Nerd Font"))) {
+        return family;
+    }
+    const QString propo = family + QLatin1String(" Propo");
+    return families.contains(propo) ? propo : family;
 }
 
 QSet<uint> NerdFontsData::findPrefix(const QString &prefix)
