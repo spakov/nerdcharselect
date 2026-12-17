@@ -12,6 +12,7 @@
 #include <QWidget>
 #include <memory>
 
+class QByteArray;
 class QFont;
 
 // NerdCharSelect: namespaced to avoid clashing with the KF6::WidgetsAddons copy
@@ -265,25 +266,30 @@ public Q_SLOTS:
     void setEmojiFontFamily(const QString &family);
 
     /*!
-     * NerdCharSelect: the favorites, in the order they were added, as their text
-     * (a character or an emoji sequence), so they survive data updates
+     * NerdCharSelect: the favorites (a tree of folders) as JSON; see Favorites
      */
-    QStringList favorites() const;
+    QByteArray favoritesJson() const;
     /*!
-     * NerdCharSelect: replace the favorites with \a texts; text that isn't one
-     * character or a known emoji sequence is skipped
+     * NerdCharSelect: replace the favorites with saved JSON. Nerd Fonts icons whose
+     * names moved since are shown where they are now, and flagged.
      */
-    void setFavorites(const QStringList &texts);
-    // NerdCharSelect: whether \a codePoint (or emoji sequence ID) is a favorite
+    void setFavoritesJson(const QByteArray &json);
+    /*!
+     * NerdCharSelect: add \a texts (characters or emoji sequences) to the top level
+     * of the favorites, skipping ones already there
+     */
+    void addFavorites(const QStringList &texts);
+    // NerdCharSelect: whether \a codePoint (or emoji sequence ID) is in any favorites folder
     bool isFavorite(uint codePoint) const;
-    // NerdCharSelect: add \a codePoint to the end of the favorites, or remove it
+    // NerdCharSelect: add \a codePoint to the favorites folder shown (or the top level), or
+    // take it out of every folder
     void setFavorite(uint codePoint, bool favorite);
 
 Q_SIGNALS:
     /*!
-     * NerdCharSelect: the favorites changed, from the widget or setFavorite()
+     * NerdCharSelect: the favorites changed; save favoritesJson()
      */
-    void favoritesChanged(const QStringList &texts);
+    void favoritesChanged();
 
     /*!
      * NerdCharSelect: the emoji font was changed from the Fonts tab; \a family is

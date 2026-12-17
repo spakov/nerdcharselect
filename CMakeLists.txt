@@ -100,6 +100,8 @@ add_library(charselect STATIC
     charselect/charescapes.h
     charselect/emojidata.cpp
     charselect/emojidata_p.h
+    charselect/favorites.cpp
+    charselect/favorites_p.h
     charselect/fontcatalog.cpp
     charselect/fontcatalog_p.h
     ${CMAKE_CURRENT_BINARY_DIR}/nerdfontsdata_generated.inc
@@ -192,6 +194,10 @@ if(BUILD_TESTING)
     )
     ecm_add_test(autotests/fontcatalog_test.cpp
         TEST_NAME fontcatalog_test
+        LINK_LIBRARIES charselect Qt6::Test
+    )
+    ecm_add_test(autotests/favorites_test.cpp
+        TEST_NAME favorites_test
         LINK_LIBRARIES charselect Qt6::Test
     )
     ecm_add_test(autotests/charescapes_test.cpp

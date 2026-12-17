@@ -21,6 +21,8 @@ using namespace Qt::Literals::StringLiterals;
 #include <QUrl>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QXmlStreamReader>
 #include <QFontDatabase>
@@ -255,17 +257,32 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     colorSelectionMenu->menu()->setTitle(i18n("&Window Color Scheme"));
     actionCollection()->addAction(u"colorscheme_menu"_s, colorSelectionMenu);
 
-    // NerdCharSelect: favorites replace bookmarks; bring old bookmarks over once
-    if (gr.hasKey("favorites")) {
-        charSelect->setFavorites(gr.readEntry("favorites", QStringList()));
-    } else {
-        charSelect->setFavorites(importedBookmarks());
+    // NerdCharSelect: favorites (a tree of folders) live in favorites.json. The first
+    // time, bring over the flat list a pre-release build kept in the config, or else
+    // the old bookmarks.
+    const QString favoritesFile = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/nerdcharselect/favorites.json"_s;
+    QFile saved(favoritesFile);
+    if (saved.open(QIODevice::ReadOnly)) {
+        charSelect->setFavoritesJson(saved.readAll());
+        saved.close();
     }
-    connect(charSelect, &KCharSelect::favoritesChanged, this, [](const QStringList &texts) {
-        KConfigGroup group = KSharedConfig::openConfig()->group(u"General"_s);
-        group.writeEntry("favorites", texts);
-        group.sync();
+    connect(charSelect, &KCharSelect::favoritesChanged, this, [this, favoritesFile]() {
+        QDir().mkpath(QFileInfo(favoritesFile).absolutePath());
+        QSaveFile file(favoritesFile);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(charSelect->favoritesJson());
+            file.commit();
+        }
     });
+    if (!saved.exists()) {
+        QStringList texts = gr.readEntry("favorites", QStringList());
+        texts.removeAll(QString());
+        if (texts.isEmpty()) {
+            texts = importedBookmarks();
+        }
+        charSelect->addFavorites(texts);
+        gr.deleteEntry("favorites");
+    }
 
     setupGUI(ToolBar | Keys | Save | Create);
 }

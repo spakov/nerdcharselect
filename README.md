@@ -37,10 +37,20 @@ NerdCharSelect is not affiliated with or endorsed by KDE or the Nerd Fonts proje
 - A "Double-click:" switch next to the text line: **Add to Text** (the classic
   compose-then-copy) or **Copy**, which puts the character straight on the
   clipboard. Enter and Space follow it too; it's remembered between runs.
-- Favorites: star a character or emoji (Ctrl+D, right-click it, Edit → Favorite,
-  or "Add to favorites" in the info panel) and it's listed under ★ Favorites at
-  the top of the sidebar. With double-click set to Copy, that makes a quick
-  picker. Favorites replace KCharSelect's bookmarks, which are imported once.
+- A Favorites tab in the sidebar, replacing KCharSelect's bookmarks (which are
+  imported once):
+  - Star a character or emoji with Ctrl+D, Edit → Favorite, right-click, or
+    "Add to favorites" in the info panel. It goes into the folder you're looking at.
+  - Folders, nested as deep as you like: right-click to add, rename or delete
+    them, drag them to rearrange, and drag characters from the table onto one
+    to file them there. A character can be in several folders.
+  - Clicking a folder shows its favorites, then each folder below it under a
+    header. Right-click a favorite to move it earlier or later, or to file it in
+    another folder. With double-click set to Copy, this makes a quick picker.
+  - Nerd Fonts icons are saved with their name. If a Nerd Fonts update moves a
+    name, the favorite follows it and is listed under "Changed since you
+    starred them" until you accept it; removed names are flagged the same way.
+  - Saved in `favorites.json` in the app's data folder
 - Edit → Copy Nerd Fonts Name (Ctrl+Shift+C), and Edit → Copy As for escape
   sequences (Python/C/Bash, JSON/JavaScript, Rust/Swift/Lua, UTF-8 bytes, CSS)
 - An "Emoji" section with one block per emoji group and a header row per

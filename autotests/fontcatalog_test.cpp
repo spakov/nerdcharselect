@@ -97,7 +97,7 @@ private Q_SLOTS:
         auto *search = selector.findChild<QLineEdit *>(QStringLiteral("searchLine"));
         auto *fontTree = selector.findChild<QTreeView *>(QStringLiteral("fontTree"));
         QVERIFY(tabs && search && fontTree);
-        QCOMPARE(tabs->count(), 2);
+        QCOMPARE(tabs->count(), 3);
 
         // Find a family with several styles to pick
         const FontCatalog::Family *multi = nullptr;
@@ -111,7 +111,7 @@ private Q_SLOTS:
 
         search->setText(QStringLiteral("latin"));
         const QList<uint> shown = selector.displayedCodePoints();
-        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2); // Fonts
         QCOMPARE(search->text(), QString()); // each tab has its own search text
         search->setText(multi->name);
         QCOMPARE(selector.displayedCodePoints(), shown); // filtering fonts leaves the characters alone
