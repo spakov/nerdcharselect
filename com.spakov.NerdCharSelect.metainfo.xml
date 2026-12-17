@@ -32,6 +32,17 @@
   </provides>
   <launchable type="desktop-id">com.spakov.NerdCharSelect.desktop</launchable>
   <releases>
+    <release version="1.0.0" date="2026-12-16">
+      <description>
+        <ul>
+          <li>A Favorites tab replaces bookmarks: nested folders, drag and drop, and a quick picker with double-click set to Copy. Old bookmarks are imported.</li>
+          <li>Favorite Nerd Fonts icons follow their name when Nerd Fonts moves it, and are flagged until you accept the change</li>
+          <li>The Fonts tab describes the font you pick: Nerd Fonts' description, the original font and version, what its variant does, what the font says about itself, and its OpenType features</li>
+          <li>Nerd Fonts icons are drawn with the font's Propo variant, so they're centered in the table and don't overlap text</li>
+          <li>A switch for what double-click does: add the character to the text line, or copy it</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-13">
       <description>
         <ul>
