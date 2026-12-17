@@ -199,7 +199,7 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
     lined->resize(lined->sizeHint());
     lined->setClearButtonEnabled(true);
 
-    lined->setFont(vFont);
+    setLineEditFont(vFont);
 
     connect(lined, &QLineEdit::textChanged, this, &KCharSelectDia::lineEditChanged);
     grid->addWidget(lined, 2, 0, 1, 3);
@@ -337,9 +337,22 @@ void KCharSelectDia::charChanged(char32_t _chr)
 }
 
 //==================================================================
+// NerdCharSelect: like the grid, draw a Nerd Font with its Propo sibling, so an
+// icon doesn't overlap the character after it
+void KCharSelectDia::setLineEditFont(const QFont &font)
+{
+    QFont drawingFont = font;
+    const QString family = NerdCharSelect::NerdFontsData::drawingFamily(font.family(), QFontDatabase::families());
+    if (family != font.family()) {
+        drawingFont.setFamily(family);
+    }
+    lined->setFont(drawingFont);
+}
+
+//==================================================================
 void KCharSelectDia::fontSelected(const QFont &_font)
 {
-    lined->setFont(_font);
+    setLineEditFont(_font);
 
     vFont = _font;
 }

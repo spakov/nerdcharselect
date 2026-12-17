@@ -66,6 +66,7 @@ protected Q_SLOTS:
 private:
     QString stringToCopy();
     void setClipboardText(const QString &text);
+    void setLineEditFont(const QFont &font);
 
     QAction *copyNerdFontsNameAction = nullptr;
 };

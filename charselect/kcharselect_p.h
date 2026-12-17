@@ -66,6 +66,8 @@ public:
      * Returns the currently displayed font.
      */
     QFont font() const;
+    // NerdCharSelect: the font glyphs are actually drawn with: font(), or its Propo sibling
+    QFont drawingFont() const;
 
     /*!
      * Returns a list of currently displayed characters.

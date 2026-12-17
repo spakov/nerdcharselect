@@ -95,8 +95,17 @@ public:
     static QList<LegacyGlyph> legacyReplacedBy(uint c);
 
     // Pick a Nerd Font from installed font families, preferring the icon-only
-    // "Symbols Nerd Font Mono", then any monospaced Nerd Font. Empty if none.
+    // "Symbols Nerd Font", then a Nerd Font without a variant suffix, then any
+    // Nerd Font. Mono comes last: it shrinks every icon to one cell. Empty if none.
     static QString preferredFontFamily(const QStringList &families);
+
+    // The family to draw family's glyphs with. A Nerd Font without a variant
+    // suffix gives each icon a one-cell advance and lets it spill into the next
+    // cell, which suits terminals but makes icons overlap text and sit off center.
+    // Its Propo sibling has the same outlines with advances that fit them, so
+    // that is used when installed ("Hack Nerd Font" -> "Hack Nerd Font Propo").
+    // Any other family is returned as is, so an explicit Mono or Propo stays.
+    static QString drawingFamily(const QString &family, const QStringList &families);
 
     // Code points with a name token or set name token starting with prefix
     // (case-insensitive), e.g. "git" matches nf-md-github and nf-dev-git.
